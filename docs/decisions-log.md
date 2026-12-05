@@ -18,3 +18,6 @@
 | 2026-12-05 | CR-08 | proto/audit/v1 的 go_package 由 internal/audit/eventsv1 改为 internal/audit/auditv1；M0 前变更，本次 PR 的 buf breaking 预期报红一次 | kalandramo | proto/audit/v1, buf.gen.yaml | 
 | 2026-12-05 | 批次1修正 | CI go 版本跟随 go.mod；forbidigo 的 time.Now 收窄到 interpreter；buf 生成改 paths=import+module=；C15 §5.1/F7 同步实际 execctx 签名；capability 包名定为 broker；补 F16 | kalandramo | lint.yml, test.yml, .golangci.yml, buf.gen.yaml, C15 §1/§3/§5.1 |
 | 2026-12-05 | 批次1修正-2 | buf 远程插件锁版本（protocolbuffers/go v1.36.6、grpc/go v1.5.1）；.pb.go 生成物入库；contract-check 断言 proto 生成与 go.mod/go.sum 零差异 | kalandramo | buf.gen.yaml, contract-check.yml, go.mod |
+| 2026-12-06 | 批次1修正-3 | golangci-lint-action 升至 v8（v6 不支持 golangci-lint v2）；contract-check 显式安装 buf CLI（setup_only），buf 各命令改为显式调用 | kalandramo | lint.yml, contract-check.yml | 
+| 2026-12-06 | 批次1修正-4 | golangci-lint 统一为 v2.15.0，CI 以 install-mode: goinstall 用 go.mod 工具链编译（预编译包由 Go 1.25 构建，无法分析 go 1.27.1 目标）；本地与 CI 版本必须一致，升级时两边同一提交改 | kalandramo | lint.yml, Makefile | 
+| 2026-12-06 | 批次1收口 | lint / test / contract-check 三条 CI 于 main 手动触发全绿，批次 1 正式收口；下一批次为 B3 批次 2 internal/workflow/interpreter | kalandramo | — |

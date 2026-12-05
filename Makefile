@@ -25,7 +25,8 @@ tenant-isolation-check:
 capability-lint:
 	$(GO) run ./tools/capabilitylint ./capabilities
 
-## 行为性检查（C15 §7.2）
+# golangci-lint 版本必须与 .github/workflows/lint.yml 一致（当前 v2.15.0）：
+#   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 lint: structure-check dep-check
 	golangci-lint run ./...
 
