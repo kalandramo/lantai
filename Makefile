@@ -2,6 +2,12 @@ MODULE := github.com/kalandramo/lantai
 GO ?= go
 BUF ?= buf
 SQLC ?= sqlc
+MIGRATE ?= migrate
+
+# 本地开发默认连 lantai-pg（5433）；CI 或自定义环境显式传 LANTAI_DB_DSN 覆盖。
+ifeq ($(strip $(LANTAI_DB_DSN)),)
+LANTAI_DB_DSN := postgres://postgres:lantai@localhost:5433/lantai?sslmode=disable
+endif
 
 .PHONY: lint test gen structure-check dep-check tenant-isolation-check capability-lint \
         proto-lint proto-breaking migrate-up sqlc-generate build
@@ -33,7 +39,7 @@ proto-breaking:
 	$(BUF) breaking --against '.git#branch=main'
 
 migrate-up:
-	migrate -path migrations -database "$$LANTAI_DB_DSN" up
+	$(MIGRATE) -path migrations -database "$(LANTAI_DB_DSN)" up
 
 sqlc-generate:
 	$(SQLC) generate

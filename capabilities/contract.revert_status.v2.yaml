@@ -1,0 +1,24 @@
+name: contract.revert_status
+version: 2
+kind: invoke
+summary: 撤销对合同状态的更新（update_status 的补偿）
+side_effect: command
+idempotency: key
+risk: medium
+input_schema:
+  type: object
+  additionalProperties: false
+  required: [contract_id, previous_status]
+  properties:
+    contract_id: { type: string }
+    previous_status: { type: string }
+output_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    ok: { type: boolean }
+timeout_max: 10s
+data_class_out: internal
+provider:
+  type: connector
+  ref: internal-crm-http

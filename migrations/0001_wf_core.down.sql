@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS wf.capability_invocations;
+DROP TABLE IF EXISTS wf.human_tasks;
+DROP TABLE IF EXISTS wf.outbox;
+DROP TABLE IF EXISTS wf.signals;
+DROP TABLE IF EXISTS wf.timers;
+DROP TABLE IF EXISTS wf.tasks;
+DROP TABLE IF EXISTS wf.node_executions;
+DROP TABLE IF EXISTS wf.run_events;
+DROP TABLE IF EXISTS wf.runs;
+DROP SCHEMA IF EXISTS wf;

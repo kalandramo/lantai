@@ -8,6 +8,201 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AudAuditEvent struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	Seq           int64              `json:"seq"`
+	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
+	EventID       pgtype.UUID        `json:"event_id"`
+	Type          string             `json:"type"`
+	SchemaVersion int32              `json:"schema_version"`
+	PrincipalID   pgtype.UUID        `json:"principal_id"`
+	RunID         pgtype.UUID        `json:"run_id"`
+	TraceID       pgtype.Text        `json:"trace_id"`
+	DataClass     string             `json:"data_class"`
+	Payload       []byte             `json:"payload"`
+	PrevHash      []byte             `json:"prev_hash"`
+	Hash          []byte             `json:"hash"`
+}
+
+type AudAuditEventsDefault struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	Seq           int64              `json:"seq"`
+	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
+	EventID       pgtype.UUID        `json:"event_id"`
+	Type          string             `json:"type"`
+	SchemaVersion int32              `json:"schema_version"`
+	PrincipalID   pgtype.UUID        `json:"principal_id"`
+	RunID         pgtype.UUID        `json:"run_id"`
+	TraceID       pgtype.Text        `json:"trace_id"`
+	DataClass     string             `json:"data_class"`
+	Payload       []byte             `json:"payload"`
+	PrevHash      []byte             `json:"prev_hash"`
+	Hash          []byte             `json:"hash"`
+}
+
+type AudChainHead struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	LastSeq  int64       `json:"last_seq"`
+	LastHash []byte      `json:"last_hash"`
+}
+
+type ChIdentityBinding struct {
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	Channel        string             `json:"channel"`
+	ExternalUserID string             `json:"external_user_id"`
+	PrincipalID    pgtype.UUID        `json:"principal_id"`
+	BoundBy        pgtype.UUID        `json:"bound_by"`
+	BoundAt        pgtype.Timestamptz `json:"bound_at"`
+}
+
+type ChInboundEvent struct {
+	TenantID        pgtype.UUID        `json:"tenant_id"`
+	Channel         string             `json:"channel"`
+	ExternalEventID string             `json:"external_event_id"`
+	ReceivedAt      pgtype.Timestamptz `json:"received_at"`
+	Status          string             `json:"status"`
+	EventID         pgtype.UUID        `json:"event_id"`
+}
+
+type CpAgentDef struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	AgentID     pgtype.UUID        `json:"agent_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Name        string             `json:"name"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpAgentVersion struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	AgentID     pgtype.UUID        `json:"agent_id"`
+	Version     int64              `json:"version"`
+	Definition  []byte             `json:"definition"`
+	ContentHash []byte             `json:"content_hash"`
+	PublishedAt pgtype.Timestamptz `json:"published_at"`
+}
+
+type CpApp struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	AppID       pgtype.UUID        `json:"app_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Name        string             `json:"name"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpBudget struct {
+	TenantID        pgtype.UUID `json:"tenant_id"`
+	BudgetID        pgtype.UUID `json:"budget_id"`
+	Scope           string      `json:"scope"`
+	ScopeRef        pgtype.UUID `json:"scope_ref"`
+	Period          string      `json:"period"`
+	MaxCostMicroCny int64       `json:"max_cost_micro_cny"`
+	MaxTokens       int64       `json:"max_tokens"`
+}
+
+type CpCapability struct {
+	Name         string             `json:"name"`
+	Version      int32              `json:"version"`
+	TenantID     pgtype.UUID        `json:"tenant_id"`
+	Kind         string             `json:"kind"`
+	Manifest     []byte             `json:"manifest"`
+	ContentHash  []byte             `json:"content_hash"`
+	RegisteredAt pgtype.Timestamptz `json:"registered_at"`
+}
+
+type CpConnector struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	ConnectorID pgtype.UUID        `json:"connector_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Type        string             `json:"type"`
+	Config      []byte             `json:"config"`
+	SecretRef   pgtype.Text        `json:"secret_ref"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpFlow struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	FlowID      pgtype.UUID        `json:"flow_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Name        string             `json:"name"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpFlowVersion struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	FlowID      pgtype.UUID        `json:"flow_id"`
+	Version     int64              `json:"version"`
+	Definition  []byte             `json:"definition"`
+	ContentHash []byte             `json:"content_hash"`
+	PublishedBy pgtype.UUID        `json:"published_by"`
+	PublishedAt pgtype.Timestamptz `json:"published_at"`
+	Warnings    []byte             `json:"warnings"`
+}
+
+type CpMember struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	PrincipalID pgtype.UUID        `json:"principal_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Role        string             `json:"role"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpPluginInstall struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	InstallID     pgtype.UUID        `json:"install_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	PackageRef    string             `json:"package_ref"`
+	PackageDigest []byte             `json:"package_digest"`
+	ScanStatus    string             `json:"scan_status"`
+	State         string             `json:"state"`
+	InstalledAt   pgtype.Timestamptz `json:"installed_at"`
+}
+
+type CpPolicy struct {
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	PolicyID  pgtype.UUID        `json:"policy_id"`
+	Version   int64              `json:"version"`
+	Document  []byte             `json:"document"`
+	CreatedBy pgtype.UUID        `json:"created_by"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpSecret struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	SecretRef   string             `json:"secret_ref"`
+	Backend     string             `json:"backend"`
+	BackendPath string             `json:"backend_path"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	RotatedAt   pgtype.Timestamptz `json:"rotated_at"`
+}
+
+type CpTenant struct {
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	Name      string             `json:"name"`
+	Status    string             `json:"status"`
+	Timezone  string             `json:"timezone"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpTrigger struct {
+	TenantID          pgtype.UUID `json:"tenant_id"`
+	TriggerID         pgtype.UUID `json:"trigger_id"`
+	AppID             pgtype.UUID `json:"app_id"`
+	Type              string      `json:"type"`
+	FlowID            pgtype.UUID `json:"flow_id"`
+	FlowVersion       int64       `json:"flow_version"`
+	CanaryFlowVersion pgtype.Int8 `json:"canary_flow_version"`
+	CanaryPercent     pgtype.Int4 `json:"canary_percent"`
+	Config            []byte      `json:"config"`
+	Enabled           bool        `json:"enabled"`
+}
+
+type CpWorkspace struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Name        string             `json:"name"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type WfCapabilityInvocation struct {
 	TenantID       pgtype.UUID        `json:"tenant_id"`
 	Capability     string             `json:"capability"`
