@@ -1,0 +1,54 @@
+# C15 §4 依赖矩阵的机器可读版本。
+# key：internal/ 下的业务域（相对 internal/ 的路径）
+# allow：该域允许依赖的其它域（同样是相对 internal/ 的路径）；execctx 对所有域隐式放行，无需重复写
+# 改这个文件 = 改依赖矩阵，必须同步改 C15 §4 表格，走 A5 L2。
+domains:
+  workflow/dsl:
+    allow: []
+  workflow/interpreter:
+    allow: ["workflow/dsl"]
+  workflow/engine:
+    allow: ["workflow/interpreter", "workflow/store", "capability/broker", "agent/runtime"]
+  workflow/store:
+    allow: []
+  # Workflow Port 抽象占位包：零依赖，未来 Temporal 适配点。新增依赖需同步 C15 §4（走 A5 L2）。
+  workflow/port:
+    allow: []
+  capability/catalog:
+    allow: []
+  capability/broker:
+    allow: ["capability/catalog", "capability/connector"]
+  capability/connector:
+    allow: ["capability/catalog"]
+  agent/runtime:
+    allow: ["capability/broker"]
+  agent/modelrouter:
+    allow: []
+  agent/eval:
+    allow: ["agent/runtime"]
+  channel/gateway:
+    allow: []
+  channel/feishu:
+    allow: ["channel/gateway"]
+  controlplane:
+    allow: ["capability/catalog"]
+  sandbox/manager:
+    allow: []
+  sandbox/gvisor:
+    allow: ["sandbox/manager"]
+  sandbox/egressproxy:
+    allow: ["sandbox/manager"]
+  plugin/protocol:
+    allow: []
+  plugin/host:
+    allow: ["plugin/protocol", "sandbox/manager"]
+  plugin/denorun:
+    allow: ["plugin/host"]
+  audit:
+    allow: []
+  platform:
+    # platform 是装配粘合层，唯一允许依赖所有业务域的包
+    allow: ["*"]
+
+# execctx 永远隐式放行，不在此列；它是全仓基石。
+implicit_allow: ["execctx"]

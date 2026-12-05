@@ -1,0 +1,26 @@
+name: contract.update_status
+version: 2
+kind: invoke
+summary: 更新合同状态
+side_effect: command
+idempotency: key
+risk: medium
+compensate:
+  capability: "contract.revert_status@2"
+input_schema:
+  type: object
+  additionalProperties: false
+  required: [contract_id, status]
+  properties:
+    contract_id: { type: string }
+    status: { type: string }
+output_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    ok: { type: boolean }
+timeout_max: 10s
+data_class_out: internal
+provider:
+  type: connector
+  ref: internal-crm-http

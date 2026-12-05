@@ -1,0 +1,73 @@
+syntax = "proto3";
+package lantai.plugin.v1;
+option go_package = "github.com/kalandramo/lantai/internal/plugin/protocol/pluginv1";
+
+service Plugin {
+  rpc Invoke(InvokeRequest) returns (InvokeResponse);
+  rpc Health(HealthRequest) returns (HealthStatus);
+  rpc Drain(DrainRequest) returns (DrainResponse);
+}
+
+message ExecContextWire {
+  string tenant_id = 1;
+  string workspace_id = 2;
+  string principal_id = 3;
+  string principal_kind = 4;
+  string run_id = 5;
+  string node_id = 6;
+  int32  attempt = 7;
+  string trace_id = 8;
+  string policy_ver = 9;
+  string data_class = 10;
+  int64  deadline_unix_ms = 11;
+  BudgetWire budget = 12;
+}
+
+message BudgetWire {
+  int64 remaining_tokens = 1;
+  int64 remaining_cost_micro_cny = 2;
+  int32 remaining_calls = 3;
+  int64 remaining_ms = 4;
+}
+
+message InvokeRequest {
+  ExecContextWire ctx = 1;
+  string kind = 2;
+  string target = 3;
+  bytes  input_json = 4;
+  string idempotency_key = 5;
+}
+
+message InvokeResponse {
+  oneof outcome {
+    bytes output_json = 1;
+    PluginError error = 2;
+  }
+  int64 duration_ms = 3;
+  map<string, int64> usage = 4;
+}
+
+message PluginError {
+  ErrorClass class = 1;
+  string code = 2;
+  string message = 3;
+}
+
+enum ErrorClass {
+  ERROR_CLASS_UNSPECIFIED = 0;
+  RETRYABLE = 1;
+  FATAL = 2;
+  POLICY_DENIED = 3;
+  OUTCOME_UNKNOWN = 4;
+}
+
+message HealthRequest {}
+message HealthStatus {
+  enum State { STATE_UNSPECIFIED = 0; STARTING = 1; READY = 2; DRAINING = 3; UNHEALTHY = 4; }
+  State state = 1;
+  int32 inflight = 2;
+  string version = 3;
+}
+
+message DrainRequest { int64 deadline_unix_ms = 1; }
+message DrainResponse { int32 inflight_remaining = 1; }

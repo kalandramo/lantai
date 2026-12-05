@@ -1,0 +1,12 @@
+# sqlc.yaml
+version: "2"
+sql:
+  - engine: "postgresql"
+    queries: "internal/workflow/store/queries"
+    schema: "migrations"
+    gen:
+      go:
+        package: "store"
+        out: "internal/workflow/store/gen"
+        sql_package: "pgx/v5"
+        emit_json_tags: true

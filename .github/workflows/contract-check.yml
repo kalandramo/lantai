@@ -1,0 +1,18 @@
+name: contract-check
+on: [pull_request]
+jobs:
+  proto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bufbuild/buf-setup-action@v1
+      - run: buf lint
+      - run: buf breaking --against 'https://github.com/kalandramo/lantai.git#branch=main'
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npx -y ajv-cli@5 compile -s schemas/flow.schema.json
+      - run: npx -y ajv-cli@5 compile -s schemas/capability.schema.json

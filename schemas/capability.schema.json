@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lantai.local/schemas/capability.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "version", "kind", "summary", "risk", "data_class_out", "timeout_max", "provider"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*){1,3}$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "kind": { "enum": ["invoke", "event"] },
+    "summary": { "type": "string", "maxLength": 120 },
+    "side_effect": { "enum": ["none", "query", "command"] },
+    "idempotency": { "enum": ["key", "none"] },
+    "risk": { "enum": ["low", "medium", "high"] },
+    "requires_approval": { "type": "boolean", "default": false },
+    "data_class_out": { "enum": ["public", "internal", "confidential", "restricted"] },
+    "timeout_max": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h|d)$" },
+    "input_schema": { "type": "object" },
+    "output_schema": { "type": "object" },
+    "compensate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capability"],
+      "properties": {
+        "capability": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*@[0-9]+$" },
+        "input_map": { "type": "object" }
+      }
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "ref"],
+      "properties": {
+        "type": { "enum": ["connector", "plugin", "builtin"] },
+        "ref": { "type": "string" }
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "kind": { "const": "invoke" } } },
+      "then": { "required": ["side_effect", "input_schema", "output_schema"] } },
+    { "if": { "properties": { "side_effect": { "const": "command" } }, "required": ["side_effect"] },
+      "then": { "required": ["idempotency"] } }
+  ]
+}

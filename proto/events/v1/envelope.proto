@@ -1,0 +1,18 @@
+syntax = "proto3";
+package lantai.events.v1;
+option go_package = "github.com/kalandramo/lantai/internal/audit/eventsv1";
+
+message Envelope {
+  string event_id = 1;
+  string type = 2;
+  int32  schema_version = 3;
+  string tenant_id = 4;
+  string workspace_id = 5;
+  string run_id = 6;
+  string node_id = 7;
+  string trace_id = 8;
+  string principal_id = 9;
+  int64  occurred_at_unix_ms = 10;
+  string data_class = 11;
+  bytes  payload_json = 12;
+}

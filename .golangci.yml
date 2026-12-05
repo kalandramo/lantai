@@ -1,0 +1,73 @@
+version: "2"
+
+run:
+  go: '1.23'
+  modules-download-mode: readonly
+
+linters:
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - gocritic
+    - gosec
+    - forbidigo
+    - depguard
+    - revive
+
+  settings:
+    forbidigo:
+      forbid:
+        # 规则 1：解释器包禁用 time.Now()，必须用注入的 Clock（AST 位置由 structurecheck 再收紧）
+        - pattern: 'time\.Now\('
+          msg: "禁止直接调用 time.Now()；用注入的 Clock 接口（C15 规则 F1）"
+        - pattern: 'rand\.Intn\('
+          msg: "禁止在确定性路径使用随机数（C15 规则 F1，参见 C5 §2.3）"
+        - pattern: 'exec\.Command\('
+          msg: "禁止直接 exec.Command 调用用户代码，走 Plugin Host 协议（C15 §5.4）"
+        - pattern: 'http\.ListenAndServe\('
+          msg: "禁止手写 server 启动，走 appspec + bald Provider（C15 规则 F12）"
+        - pattern: 'grpc\.NewServer\('
+          msg: "禁止手写 server 启动，走 appspec + bald Provider（C15 规则 F12），仅 internal/platform 例外"
+
+    depguard:
+      rules:
+        interpreter-must-be-pure:
+          files:
+            - "**/internal/workflow/interpreter/**"
+          deny:
+            - pkg: "database/sql"
+              desc: "interpreter 禁止 IO（C15 规则 F1）"
+            - pkg: "net/http"
+              desc: "interpreter 禁止 IO（C15 规则 F1）"
+            - pkg: "github.com/jackc/pgx/v5"
+              desc: "interpreter 禁止 IO（C15 规则 F1）"
+        agent-must-use-broker:
+          files:
+            - "**/internal/agent/runtime/**"
+          deny:
+            - pkg: "github.com/kalandramo/lantai/internal/capability/connector"
+              desc: "agent/runtime 必须经 capability/broker 接口调用，不能直连连接器（C15 规则 F4）"
+        channel-gateway-must-stay-generic:
+          files:
+            - "**/internal/channel/gateway/**"
+          deny:
+            - pkg: "github.com/kalandramo/lantai/internal/channel/feishu"
+              desc: "渠道网关内核不能依赖具体渠道实现（C15 规则 F16）"
+
+  exclusions:
+    # v1 的默认排除集，迁移到 v2 时显式保留，避免 lint 行为突然变严
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+    rules:
+      # depguard 的具体违规文件列表以 tools/depcheck 的完整矩阵为准，本文件只覆盖最高频的三条
+      - path: "_test\\.go"
+        linters: [gosec]

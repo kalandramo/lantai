@@ -1,0 +1,19 @@
+# 允许存放 .go 源码的顶层前缀（C15 §1）
+allowed_prefixes:
+  - cmd/
+  - internal/
+  - pkg/
+  - tools/
+  - test/
+# 允许存放 .go 源码但有特殊规则的目录
+restricted:
+  - path: cmd/
+    rule: "每个子目录下 main.go 文件数不限，但其它 .go 文件超过 80 行视为业务逻辑嫌疑（C15 F11，软检查，CI 只警告）"
+    max_non_main_lines: 80
+# 明确禁止出现 .go 文件的位置
+forbidden_prefixes:
+  - web/        # 前端代码，TypeScript
+  - docs/
+  - schemas/
+  - migrations/
+  - proto/

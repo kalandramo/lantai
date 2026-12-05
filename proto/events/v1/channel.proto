@@ -1,0 +1,49 @@
+syntax = "proto3";
+package lantai.events.v1;
+option go_package = "github.com/kalandramo/lantai/internal/channel/gateway/eventsv1";
+
+message ChannelEvent {
+  string event_id = 1;
+  string channel = 2;
+  string external_event_id = 3;
+  string tenant_id = 4;
+  string workspace_id = 5;
+  int64  occurred_at_unix_ms = 6;
+  Sender sender = 7;
+  oneof body {
+    Message message = 10;
+    CardAction card_action = 11;
+  }
+}
+
+message Sender {
+  string external_user_id = 1;
+  string principal_id = 2;
+  bool   mapped = 3;
+}
+
+message Message {
+  string conversation_id = 1;
+  string conversation_kind = 2;
+  string message_id = 3;
+  string text = 4;
+  bool   mentions_bot = 5;
+  bool   has_file = 6;
+  repeated FileRef files = 7;
+}
+
+message FileRef {
+  string file_id = 1;
+  string name = 2;
+  int64  size_bytes = 3;
+  string mime = 4;
+}
+
+message CardAction {
+  string message_id = 1;
+  string action_key = 2;
+  bytes  value_json = 3;
+  string signal_name = 4;
+  string signal_dedup_key = 5;
+  string run_id = 6;
+}
