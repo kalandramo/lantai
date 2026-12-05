@@ -2,25 +2,36 @@ name: contract-check
 on:
   pull_request:
   workflow_dispatch:
+
 jobs:
-  proto:
+  contract:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: bufbuild/buf-setup-action@v1
-      - run: buf lint
-      - run: buf breaking --against 'https://github.com/kalandramo/lantai.git#branch=main'
-  schema:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with: { node-version: '20' }
-      - run: npx -y ajv-cli@5 compile --spec=draft2020 -s schemas/flow.schema.json
-      - run: npx -y ajv-cli@5 compile --spec=draft2020 -s schemas/capability.schema.json
+
+      # 只安装 buf CLI 到 PATH，不让 action 自动跑 lint/breaking
+      - uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          token: ${{ secrets.BUF_TOKEN }}   # 可选，未配置时为空，不影响
+
+      - name: buf lint
+        run: buf lint
+
+      - name: buf breaking
+        run: |
+          BASE="${{ github.event.pull_request.base.ref || 'main' }}"
+          buf breaking --against "https://github.com/${{ github.repository }}.git#branch=${BASE}"
+
+      - name: JSON Schema 编译
+        run: |
+          npx -y ajv-cli@5 compile --spec=draft2020 -s schemas/flow.schema.json
+          npx -y ajv-cli@5 compile --spec=draft2020 -s schemas/capability.schema.json
+
       - name: 断言 proto 生成零差异
         run: |
           buf generate

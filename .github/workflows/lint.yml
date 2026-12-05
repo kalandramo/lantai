@@ -2,6 +2,7 @@ name: lint
 on:
   pull_request:
   workflow_dispatch:
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -9,11 +10,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod   # 跟随 go.mod，避免版本线各写一处
+          go-version-file: go.mod
       - run: make structure-check
       - run: make dep-check
       - run: make tenant-isolation-check
       - run: make capability-lint
-      - uses: golangci/golangci-lint-action@v6
+      - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.6.2   # 不用 latest：.golangci.yml 是 v2 schema，大版本漂移会整体失效
+          version: v2.6.2   # action v8 只支持 golangci-lint v2.1+；两者成对升级
