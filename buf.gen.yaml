@@ -1,14 +1,16 @@
 # buf.gen.yaml
-# out: . 配合 module=，生成物落到 go_package 指定的 internal/ 路径；
-# 不能用 paths=source_relative：那会把 .go 写进 proto/，违反 structure-check 的 forbidden_prefixes。
+# 插件版本必须显式锁定：生成代码对运行时有最低版本要求
+#   protocolbuffers/go v1.36.x → google.golang.org/protobuf >= v1.36
+#   grpc/go v1.5.x             → google.golang.org/grpc >= v1.64（SupportPackageIsVersion9）
+# 升级插件 = 同时升级 go.mod 里对应的运行时，一次提交。
 version: v2
 plugins:
-  - remote: buf.build/protocolbuffers/go
+  - remote: buf.build/protocolbuffers/go:v1.36.6
     out: .
     opt:
       - paths=import
       - module=github.com/kalandramo/lantai
-  - remote: buf.build/grpc/go
+  - remote: buf.build/grpc/go:v1.5.1
     out: .
     opt:
       - paths=import

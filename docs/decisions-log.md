@@ -17,3 +17,4 @@
 | 2026-12-05 | 项目对外名称 | 使用 lantai（兰台），"太极"作为内部代号不再使用；module path 已是 github.com/kalandramo/lantai | kalandramo | 全部 |
 | 2026-12-05 | CR-08 | proto/audit/v1 的 go_package 由 internal/audit/eventsv1 改为 internal/audit/auditv1；M0 前变更，本次 PR 的 buf breaking 预期报红一次 | kalandramo | proto/audit/v1, buf.gen.yaml | 
 | 2026-12-05 | 批次1修正 | CI go 版本跟随 go.mod；forbidigo 的 time.Now 收窄到 interpreter；buf 生成改 paths=import+module=；C15 §5.1/F7 同步实际 execctx 签名；capability 包名定为 broker；补 F16 | kalandramo | lint.yml, test.yml, .golangci.yml, buf.gen.yaml, C15 §1/§3/§5.1 |
+| 2026-12-05 | 批次1修正-2 | buf 远程插件锁版本（protocolbuffers/go v1.36.6、grpc/go v1.5.1）；.pb.go 生成物入库；contract-check 断言 proto 生成与 go.mod/go.sum 零差异 | kalandramo | buf.gen.yaml, contract-check.yml, go.mod |

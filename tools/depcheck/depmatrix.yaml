@@ -20,6 +20,10 @@ domains:
     allow: ["capability/catalog", "capability/connector"]
   capability/connector:
     allow: ["capability/catalog"]
+  audit/auditv1:
+    allow: []          # proto 生成包，只 import google.golang.org/protobuf
+  audit/eventsv1:
+    allow: []          # proto 生成包，只 import google.golang.org/protobuf
   agent/runtime:
     allow: ["capability/broker"]
   agent/modelrouter:

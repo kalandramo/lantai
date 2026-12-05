@@ -12,7 +12,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - run: npx -y ajv-cli@5 compile --spec=draft2020 -s schemas/flow.schema.json
       - run: npx -y ajv-cli@5 compile --spec=draft2020 -s schemas/capability.schema.json
+      - name: 断言 proto 生成零差异
+        run: |
+          buf generate
+          go mod tidy
+          git add -A
+          git diff --cached --exit-code -- '**/*.pb.go' go.mod go.sum \
+            || (echo "proto 生成结果或依赖与仓库不一致，请本地跑 make gen && go mod tidy 并提交" && exit 1)
