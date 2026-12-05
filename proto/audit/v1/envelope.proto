@@ -1,5 +1,5 @@
 syntax = "proto3";
-package lantai.events.v1;
+package audit.v1;
 option go_package = "github.com/kalandramo/lantai/internal/audit/eventsv1";
 
 message Envelope {

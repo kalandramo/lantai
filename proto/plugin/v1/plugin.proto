@@ -1,10 +1,10 @@
 syntax = "proto3";
-package lantai.plugin.v1;
+package plugin.v1;
 option go_package = "github.com/kalandramo/lantai/internal/plugin/protocol/pluginv1";
 
-service Plugin {
+service PluginService {
   rpc Invoke(InvokeRequest) returns (InvokeResponse);
-  rpc Health(HealthRequest) returns (HealthStatus);
+  rpc Health(HealthRequest) returns (PluginHealthResponse);
   rpc Drain(DrainRequest) returns (DrainResponse);
 }
 
@@ -55,15 +55,22 @@ message PluginError {
 
 enum ErrorClass {
   ERROR_CLASS_UNSPECIFIED = 0;
-  RETRYABLE = 1;
-  FATAL = 2;
-  POLICY_DENIED = 3;
-  OUTCOME_UNKNOWN = 4;
+  ERROR_CLASS_RETRYABLE = 1;
+  ERROR_CLASS_FATAL = 2;
+  ERROR_CLASS_POLICY_DENIED = 3;
+  ERROR_CLASS_OUTCOME_UNKNOWN = 4;
 }
 
 message HealthRequest {}
-message HealthStatus {
-  enum State { STATE_UNSPECIFIED = 0; STARTING = 1; READY = 2; DRAINING = 3; UNHEALTHY = 4; }
+
+message PluginHealthResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_STARTING = 1;
+    STATE_READY = 2;
+    STATE_DRAINING = 3;
+    STATE_UNHEALTHY = 4;
+  }
   State state = 1;
   int32 inflight = 2;
   string version = 3;

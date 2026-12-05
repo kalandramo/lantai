@@ -1,5 +1,5 @@
 syntax = "proto3";
-package lantai.events.v1;
+package events.v1;
 option go_package = "github.com/kalandramo/lantai/internal/channel/gateway/eventsv1";
 
 message ChannelEvent {
