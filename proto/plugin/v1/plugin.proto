@@ -4,7 +4,7 @@ option go_package = "github.com/kalandramo/lantai/internal/plugin/protocol/plugi
 
 service PluginService {
   rpc Invoke(InvokeRequest) returns (InvokeResponse);
-  rpc Health(HealthRequest) returns (PluginHealthResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
   rpc Drain(DrainRequest) returns (DrainResponse);
 }
 
@@ -63,7 +63,7 @@ enum ErrorClass {
 
 message HealthRequest {}
 
-message PluginHealthResponse {
+message HealthResponse {
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_STARTING = 1;
