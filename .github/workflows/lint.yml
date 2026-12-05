@@ -6,10 +6,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: '1.23' }
+        with:
+          go-version-file: go.mod   # 跟随 go.mod，避免版本线各写一处
       - run: make structure-check
       - run: make dep-check
       - run: make tenant-isolation-check
       - run: make capability-lint
       - uses: golangci/golangci-lint-action@v6
-        with: { version: latest }
+        with:
+          version: v2.6.2   # 不用 latest：.golangci.yml 是 v2 schema，大版本漂移会整体失效

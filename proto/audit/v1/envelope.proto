@@ -1,6 +1,6 @@
 syntax = "proto3";
 package audit.v1;
-option go_package = "github.com/kalandramo/lantai/internal/audit/eventsv1";
+option go_package = "github.com/kalandramo/lantai/internal/audit/auditv1";
 
 message Envelope {
   string event_id = 1;

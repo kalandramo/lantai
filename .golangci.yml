@@ -1,7 +1,6 @@
 version: "2"
 
 run:
-  go: '1.23'
   modules-download-mode: readonly
 
 linters:
@@ -56,7 +55,6 @@ linters:
               desc: "渠道网关内核不能依赖具体渠道实现（C15 规则 F16）"
 
   exclusions:
-    # v1 的默认排除集，迁移到 v2 时显式保留，避免 lint 行为突然变严
     generated: lax
     presets:
       - comments
@@ -68,6 +66,13 @@ linters:
       - builtin$
       - examples$
     rules:
-      # depguard 的具体违规文件列表以 tools/depcheck 的完整矩阵为准，本文件只覆盖最高频的三条
       - path: "_test\\.go"
         linters: [gosec]
+      # F1 的 time.Now/rand 只在解释器内禁止；engine、execctx、测试里是合法用法
+      - path-except: "internal/workflow/interpreter/"
+        linters: [forbidigo]
+        text: "time\\.Now|rand\\.Intn"
+      # F12 的 server 启动只在 internal/platform 放行
+      - path: "internal/platform/"
+        linters: [forbidigo]
+        text: "ListenAndServe|grpc\\.NewServer"

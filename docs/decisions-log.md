@@ -15,3 +15,5 @@
 | 2026-12-05 | 冲突裁决 | 架构文档 §16.1、§9 与 C15、B2 冲突时，以 C15、B2 为准 | kalandramo | 全部 |
 | 2026-12-05 | 5 项不一致 | 首批渠道仅飞书；仅 PostgreSQL；§7.2 示例补 next；总览"34 份"改 38 份 | kalandramo | 架构文档, 总览 |
 | 2026-12-05 | 项目对外名称 | 使用 lantai（兰台），"太极"作为内部代号不再使用；module path 已是 github.com/kalandramo/lantai | kalandramo | 全部 |
+| 2026-12-05 | CR-08 | proto/audit/v1 的 go_package 由 internal/audit/eventsv1 改为 internal/audit/auditv1；M0 前变更，本次 PR 的 buf breaking 预期报红一次 | kalandramo | proto/audit/v1, buf.gen.yaml | 
+| 2026-12-05 | 批次1修正 | CI go 版本跟随 go.mod；forbidigo 的 time.Now 收窄到 interpreter；buf 生成改 paths=import+module=；C15 §5.1/F7 同步实际 execctx 签名；capability 包名定为 broker；补 F16 | kalandramo | lint.yml, test.yml, .golangci.yml, buf.gen.yaml, C15 §1/§3/§5.1 |

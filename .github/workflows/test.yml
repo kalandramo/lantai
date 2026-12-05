@@ -16,7 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: '1.23' }
+        with:
+          go-version-file: go.mod
       - name: 安装工具
         run: |
           go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@v4.20.1
@@ -27,5 +28,8 @@ jobs:
           LANTAI_DB_DSN="postgres://postgres:lantai@localhost:5432/lantai?sslmode=disable" make migrate-up
       - run: make sqlc-generate
       - name: 断言 sqlc 生成零差异
-        run: git diff --exit-code -- '**/*.sql.go' || (echo "sqlc 生成结果与仓库不一致，请本地跑 make sqlc-generate 并提交" && exit 1)
+        run: |
+          git add -A
+          git diff --cached --exit-code -- '**/*.sql.go' \
+            || (echo "sqlc 生成结果与仓库不一致，请本地跑 make sqlc-generate 并提交" && exit 1)
       - run: make test

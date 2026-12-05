@@ -102,7 +102,6 @@ type CpBudget struct {
 type CpCapability struct {
 	Name         string             `json:"name"`
 	Version      int32              `json:"version"`
-	TenantID     pgtype.UUID        `json:"tenant_id"`
 	Kind         string             `json:"kind"`
 	Manifest     []byte             `json:"manifest"`
 	ContentHash  []byte             `json:"content_hash"`
@@ -181,6 +180,16 @@ type CpTenant struct {
 	Status    string             `json:"status"`
 	Timezone  string             `json:"timezone"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+type CpTenantCapability struct {
+	TenantID     pgtype.UUID        `json:"tenant_id"`
+	Name         string             `json:"name"`
+	Version      int32              `json:"version"`
+	Kind         string             `json:"kind"`
+	Manifest     []byte             `json:"manifest"`
+	ContentHash  []byte             `json:"content_hash"`
+	RegisteredAt pgtype.Timestamptz `json:"registered_at"`
 }
 
 type CpTrigger struct {

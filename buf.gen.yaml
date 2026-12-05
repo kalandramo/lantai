@@ -1,9 +1,16 @@
 # buf.gen.yaml
+# out: . 配合 module=，生成物落到 go_package 指定的 internal/ 路径；
+# 不能用 paths=source_relative：那会把 .go 写进 proto/，违反 structure-check 的 forbidden_prefixes。
 version: v2
 plugins:
   - remote: buf.build/protocolbuffers/go
     out: .
-    opt: paths=source_relative
+    opt:
+      - paths=import
+      - module=github.com/kalandramo/lantai
   - remote: buf.build/grpc/go
     out: .
-    opt: paths=source_relative,require_unimplemented_servers=true
+    opt:
+      - paths=import
+      - module=github.com/kalandramo/lantai
+      - require_unimplemented_servers=true

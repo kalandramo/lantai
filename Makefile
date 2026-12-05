@@ -4,9 +4,9 @@ BUF ?= buf
 SQLC ?= sqlc
 MIGRATE ?= migrate
 
-# 本地开发默认连 lantai-pg（5433）；CI 或自定义环境显式传 LANTAI_DB_DSN 覆盖。
+# 本地开发默认连 lantai-pg（5434）；CI 或自定义环境显式传 LANTAI_DB_DSN 覆盖。
 ifeq ($(strip $(LANTAI_DB_DSN)),)
-LANTAI_DB_DSN := postgres://postgres:lantai@localhost:5433/lantai?sslmode=disable
+LANTAI_DB_DSN := postgres://postgres:lantai@localhost:5434/lantai?sslmode=disable
 endif
 
 .PHONY: lint test gen structure-check dep-check tenant-isolation-check capability-lint \
