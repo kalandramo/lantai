@@ -94,13 +94,24 @@ CREATE TABLE cp.triggers (
 CREATE TABLE cp.capabilities (
   name            text NOT NULL,
   version         int  NOT NULL,
-  tenant_id       uuid,
   kind            text NOT NULL,
   manifest        jsonb NOT NULL,
   content_hash    bytea NOT NULL,
   registered_at   timestamptz NOT NULL,
   PRIMARY KEY (name, version),
   CONSTRAINT ck_cap_kind CHECK (kind IN ('invoke','event'))
+);
+
+CREATE TABLE cp.tenant_capabilities (
+  tenant_id       uuid NOT NULL,
+  name            text NOT NULL,
+  version         int  NOT NULL,
+  kind            text NOT NULL,
+  manifest        jsonb NOT NULL,
+  content_hash    bytea NOT NULL,
+  registered_at   timestamptz NOT NULL,
+  PRIMARY KEY (tenant_id, name, version),
+  CONSTRAINT ck_tenant_cap_kind CHECK (kind IN ('invoke','event'))
 );
 
 CREATE TABLE cp.connectors (
@@ -187,7 +198,6 @@ CREATE POLICY tenant_isolation ON cp.policies USING (tenant_id = current_setting
 ALTER TABLE cp.budgets ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON cp.budgets USING (tenant_id = current_setting('lantai.tenant_id', true)::uuid);
 
--- cp.capabilities 例外：tenant_id IS NULL 的内置能力对所有租户可读（C4 §4）
-ALTER TABLE cp.capabilities ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON cp.capabilities
-  USING (tenant_id IS NULL OR tenant_id = current_setting('lantai.tenant_id', true)::uuid);
+ALTER TABLE cp.tenant_capabilities ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cp.tenant_capabilities
+  USING (tenant_id = current_setting('lantai.tenant_id', true)::uuid);
