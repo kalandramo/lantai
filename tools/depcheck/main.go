@@ -16,7 +16,11 @@ type matrixFile struct {
 	Domains map[string]struct {
 		Allow []string `yaml:"allow"`
 	} `yaml:"domains"`
-	ImplicitAllow []string `yaml:"implicit_allow"`
+	ImplicitAllow       []string `yaml:"implicit_allow"`
+	ExternalConstraints map[string]struct {
+		Prefix string   `yaml:"prefix"`
+		Allow  []string `yaml:"allow"`
+	} `yaml:"external_constraints"`
 }
 
 type goListPkg struct {
@@ -88,6 +92,17 @@ func main() {
 			if !allowSet[depDomain] {
 				fmt.Printf("FAIL  %s 依赖了 %s，不在允许列表内（C15 §4）\n", selfDomain, depDomain)
 				violations++
+			}
+		}
+		// 检查外部模块约束（C15 §8）。
+		// domainOf 对外部包返回 false，所以这里单独处理。
+		if constraint, ok := matrix.ExternalConstraints[selfDomain]; ok {
+			for _, imp := range pkg.Imports {
+				if strings.HasPrefix(imp, constraint.Prefix) && !contains(constraint.Allow, imp) {
+					fmt.Printf("FAIL  %s import 了受限外部包 %s\n      只允许：%v（C15 §8）\n",
+						selfDomain, imp, constraint.Allow)
+					violations++
+				}
 			}
 		}
 	}

@@ -9,6 +9,9 @@
 | 2026-12-05 | CR-04 | ClaimTasks 作为 tenant-isolation 唯一白名单例外 | kalandramo | C4 §2.4, C15 F8 |
 | 2026-12-05 | CR-05 | 新增 schema ch（inbound_events、identity_bindings） | kalandramo | C10, migrations/0004 |
 | 2026-12-05 | CR-06 | 审计链按租户分链，chain_heads 行锁串行化 | kalandramo | C10 §4.2, migrations/0003 |
+| 2026-12-05 | CR-07 | triggers[].start 定义入口节点；缺省回退 nodes[0] 并报 W005，批准后升为 E002 | kalandramo | C5 §4/§5, E002, flow.schema.json |
+| 2026-12-05 | 版本订正 | ADR-11 锁定对象订正为 bald/pkg v0.18.0（原写 v0.63.0 系误记根模块号）；bald 为多模块仓库 | kalandramo | ADR-11, C15 §1/§8, go.mod |
+| 2026-12-05 | ADR-17 | 拒绝引入第三方工作流引擎（jeeflow-go 等）；其审批语义作为 C5 增补的设计参考 | kalandramo | C5, ADR-17 |
 | 2026-12-05 | 冲突裁决 | 架构文档 §16.1、§9 与 C15、B2 冲突时，以 C15、B2 为准 | kalandramo | 全部 |
 | 2026-12-05 | 5 项不一致 | 首批渠道仅飞书；仅 PostgreSQL；§7.2 示例补 next；总览"34 份"改 38 份 | kalandramo | 架构文档, 总览 |
 | 2026-12-05 | 项目对外名称 | 使用 lantai（兰台），"太极"作为内部代号不再使用；module path 已是 github.com/kalandramo/lantai | kalandramo | 全部 |

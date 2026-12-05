@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	github.com/jackc/pgx/v5 v5.10.0
-	github.com/kalandramo/bald/pkg v0.18.0
+	github.com/kalandramo/bald/pkg v0.18.0 // 固定到明确 tag，不跟踪 main；bald 是多模块仓库
 	gopkg.in/yaml.v3 v3.0.1
 )
 

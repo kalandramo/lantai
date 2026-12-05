@@ -28,7 +28,8 @@
           "type": { "enum": ["channel.message", "webhook", "schedule", "event", "manual", "subflow"] },
           "channel": { "enum": ["feishu"] },
           "when": { "type": "string" },
-          "cron": { "type": "string" }
+          "cron": { "type": "string" },
+          "start": { "$ref": "#/$defs/nodeId" }
         }
       }
     },
@@ -42,115 +43,289 @@
   "$defs": {
     "duration": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h|d)$" },
     "nodeId": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+
+    "onFailure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "goto": { "type": "string" } }
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max": { "type": "integer", "maximum": 10 },
+        "backoff": { "enum": ["fixed", "exponential"] },
+        "initial": { "$ref": "#/$defs/duration" }
+      }
+    },
+    "compensate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "capability": { "type": "string" },
+        "input": { "type": "object" }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_steps", "max_tokens", "max_cost_cny", "timeout"],
+      "properties": {
+        "max_steps": { "type": "integer" },
+        "max_tokens": { "type": "integer" },
+        "max_cost_cny": { "type": "number" },
+        "timeout": { "$ref": "#/$defs/duration" }
+      }
+    },
+    "caseList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["when", "goto"],
+        "properties": { "when": { "type": "string" }, "goto": { "type": "string" } }
+      }
+    },
+    "onResultList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["goto"],
+        "properties": { "when": { "type": "string" }, "goto": { "type": "string" } }
+      }
+    },
+    "sla": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["due", "escalate_to"],
+      "properties": {
+        "due": { "$ref": "#/$defs/duration" },
+        "escalate_to": { "type": "object" }
+      }
+    },
+    "onTimeoutAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": { "action": { "enum": ["escalate", "reject", "manual"] } }
+    },
+    "onTimeoutGoto": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goto"],
+      "properties": { "goto": { "type": "string" } }
+    },
+
     "node": {
       "type": "object",
       "required": ["id", "type"],
-      "properties": {
-        "id": { "$ref": "#/$defs/nodeId" },
-        "type": {
-          "enum": ["capability", "agent", "switch", "human_task", "wait", "loop", "map",
-                    "parallel", "subflow", "code", "transform", "channel.send", "channel.reply",
-                    "end", "fail"]
-        },
-        "next": { "type": "string" },
-        "on_failure": {
-          "type": "object",
+      "oneOf": [
+        {
           "additionalProperties": false,
-          "properties": { "goto": { "type": "string" } }
-        },
-        "retry": {
-          "type": "object",
-          "additionalProperties": false,
+          "required": ["id", "type", "capability"],
           "properties": {
-            "max": { "type": "integer", "maximum": 10 },
-            "backoff": { "enum": ["fixed", "exponential"] },
-            "initial": { "$ref": "#/$defs/duration" }
-          }
-        },
-        "timeout": { "$ref": "#/$defs/duration" },
-        "capability": { "type": "string" },
-        "input": { "type": "object" },
-        "side_effect": { "enum": ["command"] },
-        "idempotency_key": { "type": "string" },
-        "compensate": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "capability" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
             "capability": { "type": "string" },
-            "input": { "type": "object" }
+            "input": { "type": "object" },
+            "side_effect": { "enum": ["command"] },
+            "idempotency_key": { "type": "string" },
+            "compensate": { "$ref": "#/$defs/compensate" }
           }
         },
-        "agent": { "type": "string" },
-        "budget": {
-          "type": "object",
+        {
           "additionalProperties": false,
-          "required": ["max_steps", "max_tokens", "max_cost_cny", "timeout"],
+          "required": ["id", "type", "agent", "budget", "output_schema"],
           "properties": {
-            "max_steps": { "type": "integer" },
-            "max_tokens": { "type": "integer" },
-            "max_cost_cny": { "type": "number" },
-            "timeout": { "$ref": "#/$defs/duration" }
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "agent" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "agent": { "type": "string" },
+            "input": { "type": "object" },
+            "budget": { "$ref": "#/$defs/budget" },
+            "output_schema": { "type": "string" }
           }
         },
-        "output_schema": { "type": "string" },
-        "cases": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["when", "goto"],
-            "properties": { "when": { "type": "string" }, "goto": { "type": "string" } }
-          }
-        },
-        "default": { "type": "string" },
-        "assignee": { "type": "object" },
-        "form": { "type": "string" },
-        "sla": {
-          "type": "object",
+        {
           "additionalProperties": false,
-          "required": ["due", "escalate_to"],
+          "required": ["id", "type", "default"],
           "properties": {
-            "due": { "$ref": "#/$defs/duration" },
-            "escalate_to": { "type": "object" }
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "switch" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "cases": { "$ref": "#/$defs/caseList" },
+            "default": { "type": "string" }
           }
         },
-        "on_timeout": {
-          "type": "object",
+        {
           "additionalProperties": false,
-          "required": ["action"],
-          "properties": { "action": { "enum": ["escalate", "reject", "manual"] } }
-        },
-        "on_result": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["goto"],
-            "properties": { "when": { "type": "string" }, "goto": { "type": "string" } }
+          "required": ["id", "type", "assignee", "form", "sla", "on_timeout"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "human_task" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "assignee": { "type": "object" },
+            "form": { "type": "string" },
+            "sla": { "$ref": "#/$defs/sla" },
+            "on_timeout": { "$ref": "#/$defs/onTimeoutAction" },
+            "on_result": { "$ref": "#/$defs/onResultList" }
           }
         },
-        "for": { "$ref": "#/$defs/duration" },
-        "signal": { "type": "string" },
-        "until": { "type": "string" },
-        "max_iterations": { "type": "integer", "minimum": 1, "maximum": 100 },
-        "while": { "type": "string" },
-        "body": { "type": "array", "items": { "type": "string" } },
-        "over": { "type": "string" },
-        "max_concurrency": { "type": "integer", "minimum": 1, "maximum": 50 },
-        "max_items": { "type": "integer", "minimum": 1, "maximum": 1000 },
-        "branches": { "type": "array", "minItems": 2, "items": { "type": "string" } },
-        "join": { "enum": ["all", "any"] },
-        "flow": { "type": "string" },
-        "max_depth": { "type": "integer", "minimum": 1, "maximum": 8 },
-        "runtime": { "const": "ts" },
-        "entry": { "type": "string" },
-        "network": { "type": "array", "items": { "type": "string" } },
-        "expr": { "type": "string" },
-        "output_key": { "type": "string" },
-        "channel": { "type": "string" },
-        "template": { "type": "string" },
-        "reason": { "type": "string" }
-      }
+        {
+          "additionalProperties": false,
+          "required": ["id", "type"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "wait" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "for": { "$ref": "#/$defs/duration" },
+            "signal": { "type": "string" },
+            "until": { "type": "string" },
+            "on_timeout": { "$ref": "#/$defs/onTimeoutGoto" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type", "max_iterations", "body"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "loop" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "max_iterations": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "while": { "type": "string" },
+            "body": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type", "over", "body", "max_concurrency", "max_items"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "map" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "over": { "type": "string" },
+            "body": { "type": "array", "items": { "type": "string" } },
+            "max_concurrency": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "max_items": { "type": "integer", "minimum": 1, "maximum": 1000 }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type", "branches", "join"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "parallel" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "branches": { "type": "array", "minItems": 2, "items": { "type": "string" } },
+            "join": { "enum": ["all", "any"] }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type", "flow", "max_depth"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "subflow" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "flow": { "type": "string" },
+            "input": { "type": "object" },
+            "max_depth": { "type": "integer", "minimum": 1, "maximum": 8 }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type", "runtime", "entry"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "code" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "runtime": { "const": "ts" },
+            "entry": { "type": "string" },
+            "input": { "type": "object" },
+            "side_effect": { "enum": ["command"] },
+            "network": { "type": "array", "items": { "type": "string" } },
+            "idempotency_key": { "type": "string" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type", "expr", "output_key"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "transform" },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "expr": { "type": "string" },
+            "output_key": { "type": "string" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type", "channel", "template"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "enum": ["channel.send", "channel.reply"] },
+            "next": { "type": "string" },
+            "on_failure": { "$ref": "#/$defs/onFailure" },
+            "retry": { "$ref": "#/$defs/retry" },
+            "timeout": { "$ref": "#/$defs/duration" },
+            "channel": { "type": "string" },
+            "template": { "type": "string" },
+            "input": { "type": "object" },
+            "idempotency_key": { "type": "string" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "end" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["id", "type"],
+          "properties": {
+            "id": { "$ref": "#/$defs/nodeId" },
+            "type": { "const": "fail" },
+            "reason": { "type": "string" }
+          }
+        }
+      ]
     }
   }
 }

@@ -85,9 +85,11 @@
 
 - **背景**：B1 §0.3 Q1 建议采用，已确认。
 - **决议**：各服务进程通过 `appspec.json` 与 bald 的 `MustServe`、contract Provider 装配；只用其装配、错误模型、多租户存储契约、审计契约、中间件链、健康检查。**不用** bald 的 `workflow`（argo）包。
-- **代价**：引入对 bald 版本的耦合；bald 多处标注 reference-only，需 P0.0 验证（风险 R11）。
-- **护栏**：C15 §8；只有 `internal/platform` 能 import `pkg/appkit`。
-- **状态**：**已接受（Q1 已确认）**。
+- **依赖对象与版本**（2026-12-05 核对 `go.mod` 修正）：bald 是多模块仓库，各子模块独立打 tag。lantai 依赖的是子模块 `github.com/kalandramo/bald/pkg`，固定到 `v0.18.0`，不是框架根模块的 `v0.63.0`，也不是 cli 的 `v0.21.x`——这三条是互不相同的版本线。升级策略盯 `bald/pkg` 这条线：根模块或 cli 发新版不代表 pkg 变了，反之亦然。C15 §1 与 `go.mod` 中的注释同步为「`bald/pkg` 固定到明确 tag，不跟踪 main」。
+- **import 面约束**：仓内只有两个包可以 import bald 子包——`internal/platform`（只 `pkg/appkit` 等装配相关）与 `internal/execctx`（只 `pkg/contextx`，见 ADR-12）。其余任何包 import 任何 bald 子包，CI dep-check 阻断。
+- **代价**：引入对 `bald/pkg` 版本的耦合；bald 多处标注 reference-only，需 P0.0 验证（风险 R11）。
+- **护栏**：C15 §8、F8、C4 §3；`execctx` 只 import `bald/pkg/contextx`（C15 §8）；新增测试 `TestRegisterTenantCalledAtBootstrap` 与 `TestControlPlaneDTOTenantFieldInjected`。依赖的 bald 子模块为 `bald/pkg v0.18.0`。
+- **状态**：已接受（Q1 已确认，版本对象经 `go.mod` 核对订正）。
 
 ### ADR-12　数据访问分两条路径，共用同一租户闸门（v2，经 bald v0.63.0 源码核对）
 

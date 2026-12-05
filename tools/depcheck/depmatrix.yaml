@@ -52,3 +52,11 @@ domains:
 
 # execctx 永远隐式放行，不在此列；它是全仓基石。
 implicit_allow: ["execctx"]
+
+# 外部模块约束：列出的 internal 域对外部模块有额外 import 限制（超出 go.mod 层面）。
+# 改这里 = 改 C15 §8 约束，走 A5 L2。
+external_constraints:
+  execctx:
+    prefix: "github.com/kalandramo/bald/"
+    allow:
+      - "github.com/kalandramo/bald/pkg/contextx"
