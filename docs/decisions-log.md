@@ -32,3 +32,10 @@
 | 2026-12-06 | CR-16 | human_task SLA 语义：有 escalate_to 时 due 时刻先升级、再等一个 due 窗口后执行 on_timeout.action；无 escalate_to 时 due 时刻直接执行 action；action 缺省 fail；approve/reject 产出 {"approved":bool,"by":"timeout"} | kalandramo | C5 §5.4, interpreter | 
 | 2026-12-06 | CR-17 | wf.timers.kind CHECK 增加 retry（迁移 0005） | kalandramo | C4 §2.5, migrations/0005 | 
 | 2026-12-06 | 批次2-human_wait | interpreter 新增 human_task / wait 节点、task.completed / signal.received 事件、CreateHumanTask / EscalateHumanTask / CloseHumanTask / ConsumeSignal 命令；engine compile 同步 | kalandramo | B3, interpreter, engine |
+| 2026-12-07 | CR-18 | 引擎负责解释器小写状态与 wf.runs.state / wf.node_executions.state 首字母大写取值之间的映射；解释器与 DSL 不感知数据库拼写 | kalandramo | C4 §2.5, engine/apply.go | 
+| 2026-12-07 | CR-19 | 节点输出不写 wf.node_executions（该表无 output 列），只存于 wf.runs.context 的 State 快照 | kalandramo | C4 §2.5, engine/apply.go | 
+| 2026-12-07 | CR-20 | wf.run_events 哈希链定义为 sha256(prev_hash‖seq‖type‖payload)，无前驱时 prev_hash 为 32 字节零值；改动算法属 A5 L3 | kalandramo | C4 §2.5, engine/apply.go | 
+| 2026-12-07 | CR-21 | 解释器的确定性字符串键由引擎派生为 UUIDv8（sha256 over 固定命名空间），不引入 google/uuid；命名空间变更属 A5 L3 | kalandramo | C15 F1, engine/ids.go | 
+| 2026-12-07 | CR-22 | PublishOutbox.Key 并入 payload 信封 {"key","data"}，因 wf.outbox 无 key 列 | kalandramo | C4 §2.5, engine/apply.go | 
+| 2026-12-07 | CR-23 | wf.runs.version 作乐观锁，Apply 带 expectedVersion；冲突返回 ErrConcurrentUpdate，调用方重读并重放整条事件，Apply 的时间戳参数 at 取自事件 OccurredAt，引擎不读系统时钟 | kalandramo | C4 §2.5, engine/apply.go | 
+| 2026-12-07 | CR-24 | InvokeCapability 在同一事务三写：capability_invocations（幂等占位）、tasks（派发）、outbox（可观测） | kalandramo | C15 F3, engine/apply.go |

@@ -1,0 +1,120 @@
+-- 引擎热路径的全部写入。每条命令对应一条语句，语句本身不做判断（C15 F3）。
+-- 所有查询都带 tenant_id 谓词：tenantcheck 会强制这一点。
+
+-- name: LastRunEventHash :one
+SELECT hash
+  FROM wf.run_events
+ WHERE tenant_id = @tenant_id AND run_id = @run_id
+ ORDER BY seq DESC
+ LIMIT 1;
+
+-- name: InsertRunEvent :exec
+INSERT INTO wf.run_events (
+  tenant_id, run_id, seq, created_at, type, payload, prev_hash, hash
+) VALUES (
+  @tenant_id, @run_id, @seq, @created_at, @type, @payload, @prev_hash, @hash
+)
+ON CONFLICT DO NOTHING;
+
+-- name: SetRunState :exec
+UPDATE wf.runs
+   SET state = @state, updated_at = @updated_at
+ WHERE tenant_id = @tenant_id AND run_id = @run_id;
+
+-- name: UpdateRunSnapshot :execrows
+UPDATE wf.runs
+   SET context = @context,
+       last_event_seq = @last_event_seq,
+       version = version + 1,
+       updated_at = @updated_at
+ WHERE tenant_id = @tenant_id
+   AND run_id = @run_id
+   AND version = @expected_version;
+
+-- name: StartNodeExecution :exec
+INSERT INTO wf.node_executions (
+  tenant_id, run_id, node_id, iteration_key, attempt, state, started_at
+) VALUES (
+  @tenant_id, @run_id, @node_id, '', @attempt, 'Running', @started_at
+)
+ON CONFLICT (run_id, node_id, iteration_key, attempt) DO NOTHING;
+
+-- name: FinishNodeExecution :exec
+UPDATE wf.node_executions
+   SET state = @state,
+       finished_at = @finished_at,
+       error_class = @error_class,
+       error_message = @error_message
+ WHERE tenant_id = @tenant_id
+   AND run_id = @run_id
+   AND node_id = @node_id
+   AND iteration_key = ''
+   AND attempt = @attempt;
+
+-- name: ScheduleTimer :exec
+INSERT INTO wf.timers (
+  timer_id, tenant_id, run_id, node_id, iteration_key, kind, fire_at
+) VALUES (
+  @timer_id, @tenant_id, @run_id, @node_id, '', @kind, @fire_at
+)
+ON CONFLICT (timer_id) DO NOTHING;
+
+-- name: CancelTimer :exec
+DELETE FROM wf.timers
+ WHERE tenant_id = @tenant_id AND timer_id = @timer_id;
+
+-- name: PublishOutbox :exec
+INSERT INTO wf.outbox (
+  outbox_id, tenant_id, topic, payload, created_at
+) VALUES (
+  @outbox_id, @tenant_id, @topic, @payload, @created_at
+)
+ON CONFLICT (outbox_id) DO NOTHING;
+
+-- name: CreateHumanTask :exec
+INSERT INTO wf.human_tasks (
+  human_task_id, tenant_id, run_id, node_id, assignee, form_ref, status, due_at, created_at
+) VALUES (
+  @human_task_id, @tenant_id, @run_id, @node_id, @assignee, @form_ref, 'open', @due_at, @created_at
+)
+ON CONFLICT (human_task_id) DO NOTHING;
+
+-- name: EscalateHumanTask :exec
+UPDATE wf.human_tasks
+   SET status = 'escalated', escalated_to = @escalated_to
+ WHERE tenant_id = @tenant_id
+   AND human_task_id = @human_task_id
+   AND status = 'open';
+
+-- name: CloseHumanTask :exec
+UPDATE wf.human_tasks
+   SET status = @status,
+       result = @result,
+       decided_by = @decided_by,
+       completed_at = @completed_at
+ WHERE tenant_id = @tenant_id
+   AND human_task_id = @human_task_id
+   AND status IN ('open', 'escalated');
+
+-- name: ConsumeSignal :exec
+UPDATE wf.signals
+   SET consumed_at = @consumed_at
+ WHERE tenant_id = @tenant_id
+   AND signal_id = @signal_id
+   AND consumed_at IS NULL;
+
+-- name: RecordCapabilityInvocation :exec
+INSERT INTO wf.capability_invocations (
+  tenant_id, capability, idempotency_key, status, created_at
+) VALUES (
+  @tenant_id, @capability, @idempotency_key, 'pending', @created_at
+)
+ON CONFLICT (tenant_id, capability, idempotency_key) DO NOTHING;
+
+-- name: EnqueueTask :exec
+INSERT INTO wf.tasks (
+  task_id, tenant_id, run_id, node_id, iteration_key, attempt, queue, payload, run_at, created_at
+) VALUES (
+  @task_id, @tenant_id, @run_id, @node_id, '', @attempt, @queue, @payload, @run_at, @created_at
+)
+ON CONFLICT (run_id, node_id, iteration_key, attempt) DO NOTHING;

@@ -8,9 +8,11 @@ domains:
   workflow/interpreter:
     allow: [""]
   workflow/engine:
-    allow: ["workflow/dsl", "workflow/interpreter", "workflow/store", "capability/broker", "agent/runtime"]
+    allow: ["workflow/dsl", "workflow/interpreter", "workflow/store", "workflow/store/gen", "capability/broker", "agent/runtime"]
   workflow/store:
     allow: []
+  workflow/store/gen:
+    allow: []          # sqlc 生成包，只 import pgx
   # Workflow Port 抽象占位包：零依赖，未来 Temporal 适配点。新增依赖需同步 C15 §4（走 A5 L2）。
   workflow/port:
     allow: []
