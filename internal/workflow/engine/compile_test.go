@@ -213,3 +213,80 @@ type stubEval map[string]bool
 func (s stubEval) EvalBool(expr string, _ interpreter.Scope) (bool, error) {
 	return s[expr], nil
 }
+
+func TestCompileHumanTask(t *testing.T) {
+	src := `
+apiVersion: flow/v1
+kind: Flow
+metadata: {name: leave}
+triggers: [{id: t1, type: manual, start: approve}]
+nodes:
+  - id: approve
+    type: human_task
+    assignee: {role: manager}
+    form: forms/leave@1
+    sla: {due: 2d, escalate_to: {role: director}}
+    on_timeout: {action: reject}
+    on_result:
+      - {when: "nodes.approve.approved", goto: done}
+      - {when: "!nodes.approve.approved", goto: no}
+  - {id: done, type: end}
+  - {id: no, type: fail, reason: rejected}
+`
+	ir, err := Compile(parseFlow(t, src), 1)
+	if err != nil {
+		t.Fatalf("编译失败: %v", err)
+	}
+	n, _ := ir.Node("approve")
+	if n.Type != interpreter.NodeHumanTask || n.FormRef != "forms/leave@1" {
+		t.Fatalf("human_task 映射错误: %+v", n)
+	}
+	if n.SLADue != 48*time.Hour || string(n.SLAEscalateTo) != `{"role":"director"}` {
+		t.Fatalf("sla 映射错误: due=%v escalate=%s", n.SLADue, n.SLAEscalateTo)
+	}
+	if n.TimeoutAction != interpreter.TimeoutReject || len(n.OnResult) != 2 {
+		t.Fatalf("on_timeout/on_result 映射错误: %+v", n)
+	}
+}
+
+func TestCompileWaitVariants(t *testing.T) {
+	src := `
+apiVersion: flow/v1
+kind: Flow
+metadata: {name: w}
+triggers: [{id: t1, type: manual, start: delay}]
+nodes:
+  - {id: delay, type: wait, for: 10m, next: sig}
+  - {id: sig, type: wait, signal: payment.confirmed, for: 1h, on_timeout: {goto: late}, next: done}
+  - {id: done, type: end}
+  - {id: late, type: fail, reason: late}
+`
+	ir, err := Compile(parseFlow(t, src), 1)
+	if err != nil {
+		t.Fatalf("编译失败: %v", err)
+	}
+	d, _ := ir.Node("delay")
+	if d.Type != interpreter.NodeWait || d.WaitFor != 10*time.Minute || d.Signal != "" {
+		t.Fatalf("纯延时 wait 映射错误: %+v", d)
+	}
+	s, _ := ir.Node("sig")
+	if s.Signal != "payment.confirmed" || s.WaitFor != time.Hour || s.OnTimeoutGoto != "late" {
+		t.Fatalf("信号 wait 映射错误: %+v", s)
+	}
+}
+
+func TestCompileWaitUntilUnsupported(t *testing.T) {
+	src := `
+apiVersion: flow/v1
+kind: Flow
+metadata: {name: w}
+triggers: [{id: t1, type: manual, start: w}]
+nodes:
+  - {id: w, type: wait, signal: s, until: "nodes.w.ok", next: done}
+  - {id: done, type: end}
+`
+	_, err := Compile(parseFlow(t, src), 1)
+	if !errors.Is(err, ErrUnsupportedNodeType) {
+		t.Fatalf("until 本批次应报 ErrUnsupportedNodeType，实际 %v", err)
+	}
+}

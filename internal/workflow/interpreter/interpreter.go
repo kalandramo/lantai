@@ -7,12 +7,20 @@ import (
 	"time"
 )
 
-// maxInstantChain 限制瞬时节点（switch）的连续跳转深度。
+// maxInstantChain 限制瞬时节点（switch / on_result 分派）的连续跳转深度。
 // 正常流程不会触及；触及说明发布期静态检查漏掉了环。
 const maxInstantChain = 32
 
 // maxBackoff 是指数退避的上限。
 const maxBackoff = time.Hour
+
+// 定时器语义，对应 State.PendingTimerKind。
+const (
+	timerRetry       = "retry"
+	timerWait        = "wait"
+	timerSLADue      = "sla_due"
+	timerSLAEscalate = "sla_escalate"
+)
 
 // Scope 是表达式求值的可见变量集合，对应 C5 §3。
 type Scope struct {
@@ -45,7 +53,7 @@ type Interpreter struct {
 	eval Evaluator
 }
 
-// New 构造解释器。eval 为 nil 时，遇到带 cases 的 switch 节点返回 ErrNoEvaluator。
+// New 构造解释器。eval 为 nil 时，遇到带 cases 的 switch / on_result 节点返回 ErrNoEvaluator。
 func New(eval Evaluator) *Interpreter { return &Interpreter{eval: eval} }
 
 var (
@@ -103,6 +111,10 @@ func (it *Interpreter) Next(s State, ev Event, f *Flow) (Transition, error) {
 		err = it.onNodeFailed(&ns, ev, f, b)
 	case EvTimerFired:
 		err = it.onTimerFired(&ns, ev, f, b)
+	case EvTaskCompleted:
+		err = it.onTaskCompleted(&ns, ev, f, b)
+	case EvSignalReceived:
+		err = it.onSignalReceived(&ns, ev, f, b)
 	case EvRunCancelled:
 		err = it.onRunCancelled(&ns, ev, b)
 	default:
@@ -146,10 +158,7 @@ func (it *Interpreter) onNodeSucceeded(ns *State, ev Event, f *Flow, b *builder)
 	if err != nil {
 		return err
 	}
-	if ns.Outputs == nil {
-		ns.Outputs = make(map[string]json.RawMessage, 4)
-	}
-	ns.Outputs[n.ID] = cloneRaw(ev.Output)
+	setOutput(ns, n.ID, ev.Output)
 	b.add(&FinishNodeExecution{
 		NodeID: n.ID, Attempt: ev.Attempt, Status: "succeeded",
 		FinishedAt: ev.OccurredAt, Output: ev.Output,
@@ -184,12 +193,13 @@ func (it *Interpreter) onNodeFailed(ns *State, ev Event, f *Flow, b *builder) er
 		ns.Attempt = ev.Attempt
 		ns.PendingTimer = timerID
 		ns.PendingAttempt = next
+		ns.PendingTimerKind = timerRetry
 		b.add(&ScheduleTimer{
 			TimerID: timerID,
 			FireAt:  ev.OccurredAt.Add(backoffFor(n.Retry, ev.Attempt)),
 			NodeID:  n.ID,
 			Attempt: next,
-			Purpose: "retry",
+			Purpose: timerRetry,
 		})
 		b.add(&SetRunStatus{Status: StatusWaiting, At: ev.OccurredAt})
 		return nil
@@ -197,6 +207,8 @@ func (it *Interpreter) onNodeFailed(ns *State, ev Event, f *Flow, b *builder) er
 	return it.failNode(ns, f, n, ne, ev, b, 0)
 }
 
+// onTimerFired 按 PendingTimerKind 分派。所有分支共享同一套防御：
+// 必须 waiting、timer id 匹配、node id 匹配。
 func (it *Interpreter) onTimerFired(ns *State, ev Event, f *Flow, b *builder) error {
 	if ns.Status != StatusWaiting {
 		return fmt.Errorf("%w: timer.fired 要求 waiting，实际 %s", ErrUnexpectedEvent, ns.Status)
@@ -209,18 +221,35 @@ func (it *Interpreter) onTimerFired(ns *State, ev Event, f *Flow, b *builder) er
 		return fmt.Errorf("%w: 定时器指向 %q，当前节点 %q",
 			ErrUnexpectedEvent, ev.NodeID, ns.NodeID)
 	}
-	if ns.PendingAttempt < 1 || ev.Attempt != ns.PendingAttempt {
-		return fmt.Errorf("%w: 定时器 attempt=%d，期望 %d",
-			ErrUnexpectedEvent, ev.Attempt, ns.PendingAttempt)
+	n, ok := f.Node(ns.NodeID)
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrUnknownNode, ns.NodeID)
 	}
 
-	timerID := ns.PendingTimer
-	targetAttempt := ns.PendingAttempt
-	ns.PendingTimer = ""
-	ns.PendingAttempt = 0
+	switch ns.PendingTimerKind {
+	case timerRetry:
+		if ns.PendingAttempt < 1 || ev.Attempt != ns.PendingAttempt {
+			return fmt.Errorf("%w: 定时器 attempt=%d，期望 %d",
+				ErrUnexpectedEvent, ev.Attempt, ns.PendingAttempt)
+		}
+		timerID := ns.PendingTimer
+		targetAttempt := ns.PendingAttempt
+		clearPending(ns)
+		b.add(&CancelTimer{TimerID: timerID})
+		return it.enter(ns, f, ev.NodeID, targetAttempt, ev, b, 0)
 
-	b.add(&CancelTimer{TimerID: timerID})
-	return it.enter(ns, f, ev.NodeID, targetAttempt, ev, b, 0)
+	case timerWait:
+		return it.onWaitTimeout(ns, n, ev, f, b)
+
+	case timerSLAEscalate:
+		return it.onSLAEscalate(ns, n, ev, f, b)
+
+	case timerSLADue:
+		return it.onSLADue(ns, n, ev, f, b)
+
+	default:
+		return fmt.Errorf("%w: 未知定时器语义 %q", ErrUnexpectedEvent, ns.PendingTimerKind)
+	}
 }
 
 func (it *Interpreter) onRunCancelled(ns *State, ev Event, b *builder) error {
@@ -229,9 +258,11 @@ func (it *Interpreter) onRunCancelled(ns *State, ev Event, b *builder) error {
 	}
 	if ns.PendingTimer != "" {
 		b.add(&CancelTimer{TimerID: ns.PendingTimer})
-		ns.PendingTimer = ""
-		ns.PendingAttempt = 0
 	}
+	if ns.PendingHumanTaskID != "" {
+		b.add(&CloseHumanTask{HumanTaskID: ns.PendingHumanTaskID, Status: "timed_out", CompletedAt: ev.OccurredAt})
+	}
+	clearPending(ns)
 	ns.Status = StatusCancelled
 	b.add(&SetRunStatus{Status: StatusCancelled, Reason: ev.Reason, At: ev.OccurredAt})
 	b.add(&PublishOutbox{
@@ -240,6 +271,244 @@ func (it *Interpreter) onRunCancelled(ns *State, ev Event, b *builder) error {
 		Payload: jsonOf(map[string]string{"run_id": ns.RunID, "reason": ev.Reason}),
 	})
 	return nil
+}
+
+// ---------- human_task ----------
+
+func (it *Interpreter) enterHumanTask(ns *State, _ *Flow, n Node, attempt int, ev Event, b *builder) error {
+	taskID := humanTaskID(ns.RunID, n.ID, attempt)
+	dueAt := ev.OccurredAt.Add(n.SLADue)
+
+	ns.Status = StatusWaiting
+	ns.PendingHumanTaskID = taskID
+	b.add(&CreateHumanTask{
+		HumanTaskID: taskID,
+		NodeID:      n.ID,
+		Attempt:     attempt,
+		Assignee:    n.Assignee,
+		FormRef:     n.FormRef,
+		DueAt:       dueAt,
+		CreatedAt:   ev.OccurredAt,
+	})
+
+	// 有 escalate_to 时先等升级定时器（设在 due 时刻），升级后再等最终超时（再一个 SLADue）。
+	// 没有 escalate_to 时直接等 due 定时器。
+	// 升级点与到期点都用 SLADue 作为间隔：C5 只声明了 due，没有单独的 escalate_at。
+	if len(n.SLAEscalateTo) > 0 {
+		timerID := slaTimerID(ns.RunID, n.ID, attempt, timerSLAEscalate)
+		ns.PendingTimer = timerID
+		ns.PendingTimerKind = timerSLAEscalate
+		b.add(&ScheduleTimer{TimerID: timerID, FireAt: dueAt, NodeID: n.ID, Attempt: attempt, Purpose: timerSLAEscalate})
+	} else {
+		timerID := slaTimerID(ns.RunID, n.ID, attempt, timerSLADue)
+		ns.PendingTimer = timerID
+		ns.PendingTimerKind = timerSLADue
+		b.add(&ScheduleTimer{TimerID: timerID, FireAt: dueAt, NodeID: n.ID, Attempt: attempt, Purpose: timerSLADue})
+	}
+	b.add(&SetRunStatus{Status: StatusWaiting, At: ev.OccurredAt})
+	b.add(&PublishOutbox{
+		Topic: "workflow.human_task.created",
+		Key:   taskID,
+		Payload: jsonOf(map[string]any{
+			"run_id": ns.RunID, "node_id": n.ID, "human_task_id": taskID,
+			"form_ref": n.FormRef, "due_at": dueAt,
+		}),
+	})
+	return nil
+}
+
+func (it *Interpreter) onSLAEscalate(ns *State, n Node, ev Event, _ *Flow, b *builder) error {
+	if n.Type != NodeHumanTask || ns.PendingHumanTaskID == "" {
+		return fmt.Errorf("%w: sla_escalate 定时器落在非 human_task 节点 %s", ErrUnexpectedEvent, n.ID)
+	}
+	oldTimer := ns.PendingTimer
+	b.add(&CancelTimer{TimerID: oldTimer})
+	b.add(&EscalateHumanTask{HumanTaskID: ns.PendingHumanTaskID, EscalatedTo: n.SLAEscalateTo, At: ev.OccurredAt})
+
+	// 升级后再给一个 SLADue 窗口，到期走 on_timeout.action。
+	timerID := slaTimerID(ns.RunID, n.ID, ns.Attempt, timerSLADue)
+	ns.PendingTimer = timerID
+	ns.PendingTimerKind = timerSLADue
+	b.add(&ScheduleTimer{
+		TimerID: timerID, FireAt: ev.OccurredAt.Add(n.SLADue),
+		NodeID: n.ID, Attempt: ns.Attempt, Purpose: timerSLADue,
+	})
+	b.add(&PublishOutbox{
+		Topic: "workflow.human_task.escalated",
+		Key:   ns.PendingHumanTaskID,
+		Payload: jsonOf(map[string]any{
+			"run_id": ns.RunID, "node_id": n.ID, "human_task_id": ns.PendingHumanTaskID,
+		}),
+	})
+	return nil
+}
+
+func (it *Interpreter) onSLADue(ns *State, n Node, ev Event, f *Flow, b *builder) error {
+	if n.Type != NodeHumanTask || ns.PendingHumanTaskID == "" {
+		return fmt.Errorf("%w: sla_due 定时器落在非 human_task 节点 %s", ErrUnexpectedEvent, n.ID)
+	}
+	taskID := ns.PendingHumanTaskID
+	attempt := ns.Attempt
+	b.add(&CancelTimer{TimerID: ns.PendingTimer})
+	b.add(&CloseHumanTask{HumanTaskID: taskID, Status: "timed_out", CompletedAt: ev.OccurredAt})
+	clearPending(ns)
+
+	switch n.TimeoutAction {
+	case TimeoutApprove, TimeoutReject:
+		approved := n.TimeoutAction == TimeoutApprove
+		result := jsonOf(map[string]any{"approved": approved, "by": "timeout"})
+		setOutput(ns, n.ID, result)
+		b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "succeeded", FinishedAt: ev.OccurredAt, Output: result})
+		return it.routeHumanResult(ns, f, n, attempt, ev, b)
+	default: // TimeoutFail
+		ne := NodeError{Class: ClassFatal, Code: "human_task.timeout", Message: "人工任务超过 SLA 未处理", NodeID: n.ID}
+		b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "failed", FinishedAt: ev.OccurredAt, Error: &ne})
+		return it.failNode(ns, f, n, ne, ev, b, 0)
+	}
+}
+
+func (it *Interpreter) onTaskCompleted(ns *State, ev Event, f *Flow, b *builder) error {
+	if ns.Status != StatusWaiting || ns.PendingHumanTaskID == "" {
+		return fmt.Errorf("%w: task.completed 要求正在等待人工任务，实际 status=%s", ErrUnexpectedEvent, ns.Status)
+	}
+	if ev.HumanTaskID != ns.PendingHumanTaskID {
+		return fmt.Errorf("%w: 任务 %q 不是当前等待的 %q", ErrUnexpectedEvent, ev.HumanTaskID, ns.PendingHumanTaskID)
+	}
+	if ev.NodeID != ns.NodeID {
+		return fmt.Errorf("%w: 任务指向 %q，当前节点 %q", ErrUnexpectedEvent, ev.NodeID, ns.NodeID)
+	}
+	n, ok := f.Node(ns.NodeID)
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrUnknownNode, ns.NodeID)
+	}
+	status := ev.TaskStatus
+	if status != "completed" && status != "rejected" {
+		return fmt.Errorf("%w: task_status 只能是 completed/rejected，实际 %q", ErrUnexpectedEvent, status)
+	}
+
+	attempt := ns.Attempt
+	if ns.PendingTimer != "" {
+		b.add(&CancelTimer{TimerID: ns.PendingTimer})
+	}
+	b.add(&CloseHumanTask{
+		HumanTaskID: ns.PendingHumanTaskID, Status: status,
+		Result: ev.TaskResult, DecidedBy: ev.DecidedBy, CompletedAt: ev.OccurredAt,
+	})
+	clearPending(ns)
+
+	// 审批结果统一进 Outputs：result 原样 + 补 approved 字段供 on_result 表达式使用。
+	result := mergeApproved(ev.TaskResult, status == "completed", ev.DecidedBy)
+	setOutput(ns, n.ID, result)
+	b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "succeeded", FinishedAt: ev.OccurredAt, Output: result})
+	return it.routeHumanResult(ns, f, n, attempt, ev, b)
+}
+
+// routeHumanResult 按 on_result 分支选择后继；无命中走 next；都没有则 ErrNoSuccessor。
+func (it *Interpreter) routeHumanResult(ns *State, f *Flow, n Node, attempt int, ev Event, b *builder) error {
+	if len(n.OnResult) > 0 && it.eval == nil {
+		return fmt.Errorf("%w: 节点 %s 需要求值 on_result", ErrNoEvaluator, n.ID)
+	}
+	target := n.Next
+	sc := scopeOf(ns, f, attempt)
+	for _, c := range n.OnResult {
+		ok, err := it.eval.EvalBool(c.When, sc)
+		if err != nil {
+			ne := NodeError{
+				Class: ClassFatal, Code: "expr.eval",
+				Message: fmt.Sprintf("on_result 条件 %q 求值失败: %v", c.When, err), NodeID: n.ID,
+			}
+			return it.failNode(ns, f, n, ne, ev, b, 0)
+		}
+		if ok {
+			target = c.Goto
+			break
+		}
+	}
+	if target == "" {
+		return fmt.Errorf("%w: human_task %s 无命中 on_result 且无 next", ErrNoSuccessor, n.ID)
+	}
+	return it.enter(ns, f, target, 1, ev, b, 1)
+}
+
+// ---------- wait ----------
+
+func (it *Interpreter) enterWait(ns *State, _ *Flow, n Node, attempt int, ev Event, b *builder) error {
+	ns.Status = StatusWaiting
+	if n.Signal != "" {
+		ns.PendingSignal = n.Signal
+	}
+	if n.WaitFor > 0 {
+		timerID := waitTimerID(ns.RunID, n.ID, attempt)
+		ns.PendingTimer = timerID
+		ns.PendingTimerKind = timerWait
+		b.add(&ScheduleTimer{
+			TimerID: timerID, FireAt: ev.OccurredAt.Add(n.WaitFor),
+			NodeID: n.ID, Attempt: attempt, Purpose: timerWait,
+		})
+	}
+	b.add(&SetRunStatus{Status: StatusWaiting, At: ev.OccurredAt})
+	return nil
+}
+
+// onWaitTimeout 处理 wait 定时器到期：
+//   - 纯延时（无 signal）：正常完成，走 next；
+//   - 等信号超时：有 on_timeout.goto 走它，否则按节点失败处理。
+func (it *Interpreter) onWaitTimeout(ns *State, n Node, ev Event, f *Flow, b *builder) error {
+	if n.Type != NodeWait {
+		return fmt.Errorf("%w: wait 定时器落在非 wait 节点 %s", ErrUnexpectedEvent, n.ID)
+	}
+	attempt := ns.Attempt
+	b.add(&CancelTimer{TimerID: ns.PendingTimer})
+	waitingSignal := ns.PendingSignal != ""
+	clearPending(ns)
+
+	if !waitingSignal {
+		b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "succeeded", FinishedAt: ev.OccurredAt})
+		if n.Next == "" {
+			return fmt.Errorf("%w: %s", ErrNoSuccessor, n.ID)
+		}
+		return it.enter(ns, f, n.Next, 1, ev, b, 0)
+	}
+
+	if n.OnTimeoutGoto != "" {
+		b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "succeeded", FinishedAt: ev.OccurredAt,
+			Output: jsonOf(map[string]string{"outcome": "timeout"})})
+		return it.enter(ns, f, n.OnTimeoutGoto, 1, ev, b, 0)
+	}
+	ne := NodeError{Class: ClassFatal, Code: "wait.timeout", Message: "等待信号超时", NodeID: n.ID}
+	b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "failed", FinishedAt: ev.OccurredAt, Error: &ne})
+	return it.failNode(ns, f, n, ne, ev, b, 0)
+}
+
+func (it *Interpreter) onSignalReceived(ns *State, ev Event, f *Flow, b *builder) error {
+	if ns.Status != StatusWaiting || ns.PendingSignal == "" {
+		return fmt.Errorf("%w: signal.received 要求正在等待信号，实际 status=%s", ErrUnexpectedEvent, ns.Status)
+	}
+	if ev.SignalName != ns.PendingSignal {
+		return fmt.Errorf("%w: 信号 %q 不是当前等待的 %q", ErrUnexpectedEvent, ev.SignalName, ns.PendingSignal)
+	}
+	if ev.NodeID != "" && ev.NodeID != ns.NodeID {
+		return fmt.Errorf("%w: 信号指向 %q，当前节点 %q", ErrUnexpectedEvent, ev.NodeID, ns.NodeID)
+	}
+	n, ok := f.Node(ns.NodeID)
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrUnknownNode, ns.NodeID)
+	}
+	attempt := ns.Attempt
+	if ns.PendingTimer != "" {
+		b.add(&CancelTimer{TimerID: ns.PendingTimer})
+	}
+	if ev.SignalID != "" {
+		b.add(&ConsumeSignal{SignalID: ev.SignalID, At: ev.OccurredAt})
+	}
+	clearPending(ns)
+
+	setOutput(ns, n.ID, ev.SignalPayload)
+	b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "succeeded", FinishedAt: ev.OccurredAt, Output: ev.SignalPayload})
+	if n.Next == "" {
+		return fmt.Errorf("%w: %s", ErrNoSuccessor, n.ID)
+	}
+	return it.enter(ns, f, n.Next, 1, ev, b, 0)
 }
 
 // ---------- 节点进入 ----------
@@ -254,8 +523,7 @@ func (it *Interpreter) enter(ns *State, f *Flow, nodeID string, attempt int, ev 
 	}
 	ns.NodeID = n.ID
 	ns.Attempt = attempt
-	ns.PendingTimer = ""
-	ns.PendingAttempt = 0
+	clearPending(ns)
 
 	var deadline time.Time
 	if n.Timeout > 0 {
@@ -282,6 +550,12 @@ func (it *Interpreter) enter(ns *State, f *Flow, nodeID string, attempt int, ev 
 
 	case NodeSwitch:
 		return it.enterSwitch(ns, f, n, attempt, ev, b, depth)
+
+	case NodeHumanTask:
+		return it.enterHumanTask(ns, f, n, attempt, ev, b)
+
+	case NodeWait:
+		return it.enterWait(ns, f, n, attempt, ev, b)
 
 	case NodeEnd:
 		ns.Status = StatusSucceeded
@@ -312,14 +586,7 @@ func (it *Interpreter) enterSwitch(ns *State, f *Flow, n Node, attempt int, ev E
 	if it.eval == nil && len(n.Cases) > 0 {
 		return fmt.Errorf("%w: 节点 %s 需要求值分支条件", ErrNoEvaluator, n.ID)
 	}
-	sc := Scope{
-		Inputs: ns.Inputs,
-		Nodes:  ns.Outputs,
-		Run: RunMeta{
-			ID: ns.RunID, FlowName: f.Name, FlowVersion: f.Version,
-			TenantID: ns.TenantID, WorkspaceID: ns.WorkspaceID, Attempt: attempt,
-		},
-	}
+	sc := scopeOf(ns, f, attempt)
 	target := n.Default
 	for _, c := range n.Cases {
 		ok, err := it.eval.EvalBool(c.When, sc)
@@ -353,8 +620,7 @@ func (it *Interpreter) failNode(ns *State, f *Flow, n Node, ne NodeError, ev Eve
 	}
 	ns.Status = StatusFailed
 	ns.Failure = &ne
-	ns.PendingTimer = ""
-	ns.PendingAttempt = 0
+	clearPending(ns)
 	b.add(&SetRunStatus{Status: StatusFailed, Reason: ne.Code, At: ev.OccurredAt})
 	b.add(&PublishOutbox{Topic: "workflow.run.failed", Key: ns.RunID, Payload: jsonOf(ne)})
 	return nil
@@ -365,6 +631,33 @@ func (it *Interpreter) failNode(ns *State, f *Flow, n Node, ne NodeError, ev Eve
 type builder struct{ cmds []Command }
 
 func (b *builder) add(c Command) { b.cmds = append(b.cmds, c) }
+
+// clearPending 清空所有等待态字段。进入新节点、节点结束、运行终止都要调用。
+func clearPending(ns *State) {
+	ns.PendingTimer = ""
+	ns.PendingAttempt = 0
+	ns.PendingTimerKind = ""
+	ns.PendingHumanTaskID = ""
+	ns.PendingSignal = ""
+}
+
+func setOutput(ns *State, nodeID string, out json.RawMessage) {
+	if ns.Outputs == nil {
+		ns.Outputs = make(map[string]json.RawMessage, 4)
+	}
+	ns.Outputs[nodeID] = cloneRaw(out)
+}
+
+func scopeOf(ns *State, f *Flow, attempt int) Scope {
+	return Scope{
+		Inputs: ns.Inputs,
+		Nodes:  ns.Outputs,
+		Run: RunMeta{
+			ID: ns.RunID, FlowName: f.Name, FlowVersion: f.Version,
+			TenantID: ns.TenantID, WorkspaceID: ns.WorkspaceID, Attempt: attempt,
+		},
+	}
+}
 
 func expectRunning(ns *State, ev Event, f *Flow) (Node, error) {
 	if ns.Status != StatusRunning {
@@ -421,10 +714,23 @@ func backoffFor(r Retry, attempt int) time.Duration {
 	return d
 }
 
-// retryTimerID 必须只由 runID、nodeID 与目标 attempt 决定，
-// 这样重放同一事件不会产生第二个定时器行。
+// 以下 ID 推导规则必须只由 runID、nodeID、attempt 与语义决定，
+// 这样重放同一事件不会产生第二行（CR-10 / CR-14）。
+
 func retryTimerID(runID, nodeID string, attempt int) string {
 	return fmt.Sprintf("%s:%s:retry:%d", runID, nodeID, attempt)
+}
+
+func waitTimerID(runID, nodeID string, attempt int) string {
+	return fmt.Sprintf("%s:%s:wait:%d", runID, nodeID, attempt)
+}
+
+func slaTimerID(runID, nodeID string, attempt int, kind string) string {
+	return fmt.Sprintf("%s:%s:%s:%d", runID, nodeID, kind, attempt)
+}
+
+func humanTaskID(runID, nodeID string, attempt int) string {
+	return fmt.Sprintf("ht:%s:%s:%d", runID, nodeID, attempt)
 }
 
 // idempotencyKey 在同一节点的所有尝试之间保持不变。
@@ -434,6 +740,25 @@ func idempotencyKey(runID string, n Node) string {
 		return n.IdempotencyKey
 	}
 	return runID + "/" + n.ID
+}
+
+// mergeApproved 把审批结果与 approved/decided_by 合并成稳定 JSON。
+// result 不是 JSON 对象时，原样放进 "raw" 字段，不丢数据。
+func mergeApproved(result json.RawMessage, approved bool, decidedBy string) json.RawMessage {
+	merged := map[string]any{}
+	if len(result) > 0 {
+		var obj map[string]any
+		if err := json.Unmarshal(result, &obj); err == nil && obj != nil {
+			merged = obj
+		} else {
+			merged["raw"] = json.RawMessage(result)
+		}
+	}
+	merged["approved"] = approved
+	if decidedBy != "" {
+		merged["decided_by"] = decidedBy
+	}
+	return jsonOf(merged)
 }
 
 func eventPayload(ev Event) json.RawMessage {
@@ -450,6 +775,16 @@ func eventPayload(ev Event) json.RawMessage {
 		return jsonOf(map[string]string{"timer_id": ev.TimerID})
 	case EvRunCancelled:
 		return jsonOf(map[string]string{"reason": ev.Reason})
+	case EvTaskCompleted:
+		return jsonOf(map[string]any{
+			"human_task_id": ev.HumanTaskID, "task_status": ev.TaskStatus,
+			"decided_by": ev.DecidedBy, "result": ev.TaskResult,
+		})
+	case EvSignalReceived:
+		return jsonOf(map[string]any{
+			"signal_name": ev.SignalName, "signal_id": ev.SignalID,
+			"dedup_key": ev.DedupKey, "payload": ev.SignalPayload,
+		})
 	}
 	return nil
 }

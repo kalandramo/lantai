@@ -34,6 +34,8 @@ var (
 	ErrNoEntry = errors.New("engine: 无法确定入口节点")
 	// ErrBadDuration 表示 duration 字符串不符合 DSL 文法。
 	ErrBadDuration = errors.New("engine: duration 格式非法")
+	// ErrBadNodeSpec 表示节点缺少该类型必需的字段（发布期 E 规则应已拦截，这里是最后防线）。
+	ErrBadNodeSpec = errors.New("engine: 节点缺少必需字段")
 )
 
 // Compile 把一个已通过发布检查的 DSL 流程编译成解释器 IR。
@@ -129,6 +131,53 @@ func compileNode(n *dsl.Node) (interpreter.Node, error) {
 		out.Type = interpreter.NodeFail
 		out.Reason = n.Reason
 
+	case "human_task":
+		assignee, err := compileInput(n.Assignee)
+		if err != nil {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 assignee: %w", n.ID, err)
+		}
+		if n.SLA == nil {
+			return interpreter.Node{}, fmt.Errorf("%w: human_task %s 缺少 sla", ErrBadNodeSpec, n.ID)
+		}
+		due, err := parseDuration(n.SLA.Due)
+		if err != nil || due <= 0 {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 sla.due: %w", n.ID, errOr(err, ErrBadDuration))
+		}
+		escalateTo, err := compileInput(n.SLA.EscalateTo)
+		if err != nil {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 sla.escalate_to: %w", n.ID, err)
+		}
+		action, err := compileTimeoutAction(n.OnTimeout)
+		if err != nil {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 on_timeout: %w", n.ID, err)
+		}
+		out.Type = interpreter.NodeHumanTask
+		out.Assignee = assignee
+		out.FormRef = n.Form
+		out.SLADue = due
+		out.SLAEscalateTo = escalateTo
+		out.TimeoutAction = action
+		out.OnResult = make([]interpreter.Case, 0, len(n.OnResult))
+		for _, c := range n.OnResult {
+			out.OnResult = append(out.OnResult, interpreter.Case{When: c.When, Goto: c.Goto})
+		}
+
+	case "wait":
+		if n.Until != "" {
+			// until 需要信号到达后复评 CEL 条件，批次 3 接 cel-go 后实现（CR-15）。
+			return interpreter.Node{}, fmt.Errorf("%w: wait %s 的 until 尚未实现", ErrUnsupportedNodeType, n.ID)
+		}
+		waitFor, err := parseDuration(n.For)
+		if err != nil {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 for: %w", n.ID, err)
+		}
+		out.Type = interpreter.NodeWait
+		out.WaitFor = waitFor
+		out.Signal = n.Signal
+		if n.OnTimeout != nil {
+			out.OnTimeoutGoto = n.OnTimeout.Goto
+		}
+
 	default:
 		return interpreter.Node{}, fmt.Errorf("%w: 节点 %s 类型 %q", ErrUnsupportedNodeType, n.ID, n.Type)
 	}
@@ -197,4 +246,27 @@ func parseDuration(s string) (time.Duration, error) {
 		return 0, fmt.Errorf("%w: %q", ErrBadDuration, s)
 	}
 	return d, nil
+}
+
+func compileTimeoutAction(ot *dsl.OnTimeout) (interpreter.TimeoutAction, error) {
+	if ot == nil || ot.Action == "" {
+		return interpreter.TimeoutFail, nil
+	}
+	switch ot.Action {
+	case "fail":
+		return interpreter.TimeoutFail, nil
+	case "approve":
+		return interpreter.TimeoutApprove, nil
+	case "reject":
+		return interpreter.TimeoutReject, nil
+	default:
+		return "", fmt.Errorf("未知 action %q", ot.Action)
+	}
+}
+
+func errOr(err, fallback error) error {
+	if err != nil {
+		return err
+	}
+	return fallback
 }

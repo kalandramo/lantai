@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Status 是运行实例的状态，对应 C4 wf.runs.status。
+// Status 是运行实例的状态，对应 C4 wf.runs.state（大写首字母为数据库约定，小写为解释器内部）。
 type Status string
 
 const (
@@ -73,9 +73,18 @@ type State struct {
 
 	// PendingTimer 非空表示正在等待该定时器；收到其它定时器一律拒绝。
 	PendingTimer string `json:"pending_timer,omitempty"`
-	// PendingAttempt 是当前定时器触发后应进入的目标 attempt。
-	// 它必须与 timer.fired 的 Attempt 一致，防止错误事件跳跃尝试次数。
+	// PendingAttempt 是重试定时器触发后应进入的目标 attempt（仅 PendingTimerKind=="retry" 有意义）。
 	PendingAttempt int `json:"pending_attempt,omitempty"`
+	// PendingTimerKind 区分定时器语义，供 onTimerFired 分派。
+	// 取值："retry" | "wait" | "sla_due" | "sla_escalate"
+	PendingTimerKind string `json:"pending_timer_kind,omitempty"`
+
+	// PendingHumanTaskID 是当前等待的人工任务的确定性键字符串（CR-14）。
+	// 非空表示运行正在等待该任务完成；task.completed 事件必须携带相同的键。
+	PendingHumanTaskID string `json:"pending_human_task_id,omitempty"`
+
+	// PendingSignal 是当前等待的信号名。非空时 signal.received 必须匹配才能消费。
+	PendingSignal string `json:"pending_signal,omitempty"`
 
 	Inputs  json.RawMessage            `json:"inputs,omitempty"`
 	Outputs map[string]json.RawMessage `json:"outputs,omitempty"`
@@ -87,7 +96,6 @@ type State struct {
 func (s State) Clone() State {
 	c := s
 	c.Inputs = cloneRaw(s.Inputs)
-
 	if s.Outputs != nil {
 		c.Outputs = make(map[string]json.RawMessage, len(s.Outputs))
 		for k, v := range s.Outputs {
@@ -115,11 +123,13 @@ func cloneRaw(src json.RawMessage) json.RawMessage {
 type EventKind string
 
 const (
-	EvRunStarted    EventKind = "run.started"
-	EvNodeSucceeded EventKind = "node.succeeded"
-	EvNodeFailed    EventKind = "node.failed"
-	EvTimerFired    EventKind = "timer.fired"
-	EvRunCancelled  EventKind = "run.cancelled"
+	EvRunStarted     EventKind = "run.started"
+	EvNodeSucceeded  EventKind = "node.succeeded"
+	EvNodeFailed     EventKind = "node.failed"
+	EvTimerFired     EventKind = "timer.fired"
+	EvRunCancelled   EventKind = "run.cancelled"
+	EvTaskCompleted  EventKind = "task.completed"  // 人工任务审批完成
+	EvSignalReceived EventKind = "signal.received" // 外部信号到达
 )
 
 // Event 是驱动状态机的唯一输入。OccurredAt 由引擎在落库时盖戳，
@@ -132,11 +142,28 @@ type Event struct {
 	NodeID  string `json:"node_id,omitempty"`
 	Attempt int    `json:"attempt,omitempty"`
 
-	Inputs  json.RawMessage `json:"inputs,omitempty"`   // run.started
-	Output  json.RawMessage `json:"output,omitempty"`   // node.succeeded
-	Error   *NodeError      `json:"error,omitempty"`    // node.failed
-	TimerID string          `json:"timer_id,omitempty"` // timer.fired
-	Reason  string          `json:"reason,omitempty"`   // run.cancelled
+	// capability / retry
+	Inputs json.RawMessage `json:"inputs,omitempty"` // run.started
+	Output json.RawMessage `json:"output,omitempty"` // node.succeeded
+	Error  *NodeError      `json:"error,omitempty"`  // node.failed
+
+	// timer
+	TimerID string `json:"timer_id,omitempty"` // timer.fired
+
+	// cancellation
+	Reason string `json:"reason,omitempty"` // run.cancelled
+
+	// human_task
+	HumanTaskID string          `json:"human_task_id,omitempty"` // task.completed：确定性键字符串（CR-14）
+	TaskStatus  string          `json:"task_status,omitempty"`   // task.completed: "completed"|"rejected"
+	TaskResult  json.RawMessage `json:"task_result,omitempty"`   // task.completed
+	DecidedBy   string          `json:"decided_by,omitempty"`    // task.completed：审批人 ID 字符串
+
+	// signal
+	SignalName    string          `json:"signal_name,omitempty"`    // signal.received
+	SignalID      string          `json:"signal_id,omitempty"`      // signal.received：wf.signals.signal_id 字符串
+	DedupKey      string          `json:"dedup_key,omitempty"`      // signal.received
+	SignalPayload json.RawMessage `json:"signal_payload,omitempty"` // signal.received
 }
 
 // Command 是解释器对引擎的指令。所有命令在同一事务内按返回顺序执行。
@@ -157,7 +184,7 @@ type AppendRunEvent struct {
 
 func (AppendRunEvent) Kind() string { return "append_run_event" }
 
-// SetRunStatus 更新 wf.runs.status。
+// SetRunStatus 更新 wf.runs.state。
 type SetRunStatus struct {
 	Status Status    `json:"status"`
 	Reason string    `json:"reason,omitempty"`
@@ -207,6 +234,8 @@ type InvokeCapability struct {
 func (InvokeCapability) Kind() string { return "invoke_capability" }
 
 // ScheduleTimer 写 wf.timers。TimerID 由确定性规则推导，重放不会产生新行。
+// Purpose 对应 wf.timers.kind 的取值（retry 由引擎映射到 node_timeout 之外的内部用途，
+// wait / sla_due / sla_escalate 与 C4 CHECK 约束同名）。
 type ScheduleTimer struct {
 	TimerID string    `json:"timer_id"`
 	FireAt  time.Time `json:"fire_at"`
@@ -232,6 +261,48 @@ type PublishOutbox struct {
 }
 
 func (PublishOutbox) Kind() string { return "publish_outbox" }
+
+// CreateHumanTask 在 wf.human_tasks 插入一行（status=open）。
+// HumanTaskID 是确定性键字符串（CR-14），引擎负责映射为数据库主键。
+type CreateHumanTask struct {
+	HumanTaskID string          `json:"human_task_id"`
+	NodeID      string          `json:"node_id"`
+	Attempt     int             `json:"attempt"`
+	Assignee    json.RawMessage `json:"assignee"`
+	FormRef     string          `json:"form_ref"`
+	DueAt       time.Time       `json:"due_at"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+func (CreateHumanTask) Kind() string { return "create_human_task" }
+
+// EscalateHumanTask 把 wf.human_tasks 的 status 置为 escalated 并写入 escalated_to。
+type EscalateHumanTask struct {
+	HumanTaskID string          `json:"human_task_id"`
+	EscalatedTo json.RawMessage `json:"escalated_to"`
+	At          time.Time       `json:"at"`
+}
+
+func (EscalateHumanTask) Kind() string { return "escalate_human_task" }
+
+// CloseHumanTask 收尾 wf.human_tasks：Status 取 completed / rejected / timed_out。
+type CloseHumanTask struct {
+	HumanTaskID string          `json:"human_task_id"`
+	Status      string          `json:"status"`
+	Result      json.RawMessage `json:"result,omitempty"`
+	DecidedBy   string          `json:"decided_by,omitempty"`
+	CompletedAt time.Time       `json:"completed_at"`
+}
+
+func (CloseHumanTask) Kind() string { return "close_human_task" }
+
+// ConsumeSignal 把 wf.signals.consumed_at 置为 At。信号只能被消费一次。
+type ConsumeSignal struct {
+	SignalID string    `json:"signal_id"`
+	At       time.Time `json:"at"`
+}
+
+func (ConsumeSignal) Kind() string { return "consume_signal" }
 
 // Transition 是一次状态转换的结果。
 type Transition struct {

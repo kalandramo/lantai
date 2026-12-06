@@ -15,6 +15,8 @@ const (
 	NodeSwitch     NodeType = "switch"
 	NodeEnd        NodeType = "end"
 	NodeFail       NodeType = "fail"
+	NodeHumanTask  NodeType = "human_task"
+	NodeWait       NodeType = "wait"
 )
 
 // BackoffKind 是重试退避策略。
@@ -35,11 +37,20 @@ type Retry struct {
 	Initial time.Duration
 }
 
-// Case 是 switch 节点的一个分支。按声明顺序求值，首个为真者胜出。
+// Case 是 switch / on_result 的一个分支。按声明顺序求值，首个为真者胜出。
 type Case struct {
 	When string
 	Goto string
 }
+
+// TimeoutAction 是 human_task 到期后的处置（C5 on_timeout.action）。
+type TimeoutAction string
+
+const (
+	TimeoutFail    TimeoutAction = "fail"    // 节点失败，走 on_failure / 运行失败
+	TimeoutApprove TimeoutAction = "approve" // 视为通过，result={"approved":true,"by":"timeout"}
+	TimeoutReject  TimeoutAction = "reject"  // 视为拒绝，result={"approved":false,"by":"timeout"}
+)
 
 // Node 是规范化后的节点。所有表达式在此仍是字符串，由 Evaluator 求值。
 type Node struct {
@@ -62,6 +73,19 @@ type Node struct {
 
 	// fail
 	Reason string
+
+	// human_task
+	Assignee      []byte        // 稳定 JSON
+	FormRef       string        // DSL form
+	SLADue        time.Duration // 必填：到期时长
+	SLAEscalateTo []byte        // 稳定 JSON；为空表示不升级
+	TimeoutAction TimeoutAction // 缺省 fail
+	OnResult      []Case        // 审批结果分支，Scope.Nodes[n.ID] 可见
+
+	// wait
+	WaitFor       time.Duration // for：纯延时；与 Signal 互斥则为纯延时，否则为信号超时
+	Signal        string        // signal：等待的信号名
+	OnTimeoutGoto string        // wait.on_timeout.goto；为空时超时走 on_failure / 运行失败
 }
 
 // Flow 是规范化后的流程版本，构造后只读。
@@ -77,10 +101,11 @@ var (
 	ErrEmptyFlow     = errors.New("interpreter: 流程没有节点")
 	ErrDuplicateNode = errors.New("interpreter: 节点 id 重复")
 	ErrBadStart      = errors.New("interpreter: 入口节点不存在")
+	ErrBadNode       = errors.New("interpreter: 节点 IR 不完整")
 )
 
-// NewFlow 构造流程 IR。它只做 IR 自身的完整性检查（id 唯一、入口存在），
-// 不重复 C5 的静态检查：那些在发布期由 dsl.Check 完成，运行期不再做。
+// NewFlow 构造流程 IR。它只做 IR 自身的完整性检查（id 唯一、入口存在、
+// human_task 有 SLADue、wait 至少有 for 或 signal 之一），不重复 C5 的静态检查。
 func NewFlow(name string, version int64, start string, nodes []Node) (*Flow, error) {
 	if len(nodes) == 0 {
 		return nil, ErrEmptyFlow
@@ -98,6 +123,19 @@ func NewFlow(name string, version int64, start string, nodes []Node) (*Flow, err
 		}
 		if n.Retry.Max < 1 {
 			n.Retry.Max = 1
+		}
+		switch n.Type {
+		case NodeHumanTask:
+			if n.SLADue <= 0 {
+				return nil, fmt.Errorf("%w: human_task %s 缺少 sla.due", ErrBadNode, n.ID)
+			}
+			if n.TimeoutAction == "" {
+				n.TimeoutAction = TimeoutFail
+			}
+		case NodeWait:
+			if n.WaitFor <= 0 && n.Signal == "" {
+				return nil, fmt.Errorf("%w: wait %s 需要 for 或 signal 之一", ErrBadNode, n.ID)
+			}
 		}
 		f.nodes[n.ID] = n
 		f.order = append(f.order, n.ID)

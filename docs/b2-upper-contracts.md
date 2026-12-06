@@ -504,6 +504,35 @@ Agent 节点没有 `next` 之外的"让模型决定去向"字段。`route` 只�
 | `on_timeout` | 是 | `{ action: escalate | reject | manual }`。**枚举不含 `approve`**（F10） |
 | `on_result` | 条件 | 列表，元素 `{ when, goto }`；若省略则必须有 `next` |
 
+**运行时 SLA 执行语义（CR-16）**
+
+以下语义在 internal/workflow/interpreter 中固化，DSL 作者无法覆盖：
+
+**SLA 计时线**
+
+- 若 `sla.escalate_to` 有值：在 `due` 时刻触发升级（`EscalateHumanTask` 命令），随后再等待一个相同长度的 due 窗口；窗口到期后执行 `on_timeout.action`。
+- 若 `sla.escalate_to` 为空：在 `due` 时刻直接执行 `on_timeout.action`。
+- 升级窗口与初始窗口等长（均为 `sla.due` 声明的时长），这是唯一支持的语义；不支持独立的 `escalate_at` 字段（A5 L2 才能扩展）。
+
+**`on_timeout.action` 的输出**
+
+| action | 节点最终状态	| 写入 Scope.Nodes[nodeID] 的输出 |
+|---|---|---|
+| reject | succeeded（走 on_result / next） | {"approved":false,"by":"timeout"} |
+| manual | 保持 waiting，不自动处置 |	— |
+| 缺省 / 未声明	| failed（走 on_failure / 运行失败） |	— |
+
+注：DSL Schema 的 on_timeout.action 枚举为 ["escalate","reject","manual"]，不含 approve（F10 阻断项，ADR-16）。
+
+`task.completed` **事件的输出合并规则**
+
+审批人提交后，解释器把 TaskResult 与以下两个字段合并后写入 Scope.Nodes[nodeID]：
+
+- "approved": true/false（task_status == "completed" 时为 true，"rejected" 时为 false）
+- "decided_by": "<principal_id>"（来自事件的 DecidedBy 字段）
+
+原 TaskResult 中与上述键同名的字段会被覆盖，其余字段保留。on_result 的 CEL 表达式在此合并结果之上求值，可直接引用 nodes.<id>.approved。
+
 ### 5.5 `wait`（B2 声明"以 C5 为准"的最终语法）
 
 三种形态，三选一：

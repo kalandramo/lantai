@@ -26,3 +26,9 @@
 | 2026-12-06 | CR-11 | interpreter 使用独立规范化 Flow IR，禁止直接依赖 DSL、execctx、store 与 CEL；DSL→IR 和表达式求值器由 engine 适配 | kalandramo | B3, C15 §4, depmatrix.yaml | 
 | 2026-12-06 | CR-12 | retry.max 统一定义为总尝试次数（包含首次）；同一节点各次重试使用相同 idempotency key；有副作用节点遇到 outcome_unknown 不自动重试 | kalandramo | C5 retry, B3, interpreter |
 | 2026-12-06 | 批次2-compile | DSL→IR 适配器落在 internal/workflow/engine/compile.go，本段仅转换 capability/switch/end/fail；其余类型报 ErrUnsupportedNodeType；version 取发布计数而非 metadata.version；duration 的 d（天）单独解析；depmatrix 为 workflow/engine 增加 workflow/dsl 依赖 | kalandramo | B3, C15 §4, depmatrix.yaml, workflow/engine |
+| 2026-12-06 | CR-13 | State 增加 PendingTimerKind（retry/wait/sla_due/sla_escalate）区分定时器语义；onTimerFired 按此分派 | kalandramo | B3, interpreter, C4 wf.timers | 
+| 2026-12-06 | CR-14 | 人工任务与定时器 ID 在解释器内为确定性字符串键（ht:<run>:<node>:<attempt> 等），引擎以 uuid.NewSHA1 映射为 uuid 主键；解释器不生成随机数 | kalandramo | B3, C15 F1, interpreter, engine | 
+| 2026-12-06 | CR-15 | wait.until 延后到批次 3（需 cel-go 复评）；本段 Compile 遇 until 报 ErrUnsupportedNodeType | kalandramo | B3, C5 §5 wait | 
+| 2026-12-06 | CR-16 | human_task SLA 语义：有 escalate_to 时 due 时刻先升级、再等一个 due 窗口后执行 on_timeout.action；无 escalate_to 时 due 时刻直接执行 action；action 缺省 fail；approve/reject 产出 {"approved":bool,"by":"timeout"} | kalandramo | C5 §5.4, interpreter | 
+| 2026-12-06 | CR-17 | wf.timers.kind CHECK 增加 retry（迁移 0005） | kalandramo | C4 §2.5, migrations/0005 | 
+| 2026-12-06 | 批次2-human_wait | interpreter 新增 human_task / wait 节点、task.completed / signal.received 事件、CreateHumanTask / EscalateHumanTask / CloseHumanTask / ConsumeSignal 命令；engine compile 同步 | kalandramo | B3, interpreter, engine |

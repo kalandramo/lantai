@@ -134,7 +134,7 @@ lantai/
 
 | # | 禁止事项 | 严重级 | 对应检查 |
 |---|---|---|---|
-| F1 | `internal/workflow/interpreter` 包内出现任何 IO（网络、磁盘、系统时钟 `time.Now()` 未经注入、数据库调用） | 阻断 | `internal/docscheck` 风格的 AST 扫描：禁止 import `database/sql`、`net/http`、`pgx`；`time.Now()` 必须来自注入的 `Clock` 接口 |
+| F1 | `internal/workflow/interpreter` 包内出现任何 IO（网络、磁盘、系统时钟 `time.Now()` 未经注入、数据库调用） | 阻断 | `internal/docscheck` 风格的 AST 扫描：禁止 import `database/sql`、`net/http`、`pgx`、`math/rand`；解释器不读系统时钟（CR-10），所有时间取自 `Event.OccurredAt`，`time.Now()` 被 forbidigo 在 `internal/workflow/interpreter/` 阻断；ID 生成一律为确定性字符串键，engine 负责用 `uuid.NewSHA1` 做单向映射（CR-14），禁止在解释器内 import `github.com/google/uuid` 或任何 uuid 包 |
 | F2 | 工作流解释器直接根据 Agent 节点输出决定下一个节点，而不经过 `switch`/`when` 表达式 | 阻断 | 代码评审 + 单测：验证 DSL 中所有 `goto`/`next` 只能源自 `route`/`switch` 节点或显式 `next` 字段，不接受从 agent 节点配置直接读取「模型决定分支」字段 |
 | F3 | 在 `internal/workflow/engine` 的任务执行与状态迁移之间**不在同一事务**内写 `run_events`/`runs`/`tasks`/`outbox` | 阻断 | 集成测试：Testcontainers 起 PG，kill -9 worker 中途，断言恰好一次效果 |
 | F4 | Agent 节点（`internal/agent/runtime`）发起的能力调用绕开 `internal/capability/broker`，直接 import 连接器包或直接发 HTTP | 阻断 | 包依赖矩阵检查（第 4 节）；`internal/agent` 禁止 import `internal/capability/connector` |
