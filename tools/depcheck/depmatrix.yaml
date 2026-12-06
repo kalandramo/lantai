@@ -6,7 +6,7 @@ domains:
   workflow/dsl:
     allow: []
   workflow/interpreter:
-    allow: ["workflow/dsl"]
+    allow: [""]
   workflow/engine:
     allow: ["workflow/interpreter", "workflow/store", "capability/broker", "agent/runtime"]
   workflow/store:

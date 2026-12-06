@@ -21,3 +21,7 @@
 | 2026-12-06 | 批次1修正-3 | golangci-lint-action 升至 v8（v6 不支持 golangci-lint v2）；contract-check 显式安装 buf CLI（setup_only），buf 各命令改为显式调用 | kalandramo | lint.yml, contract-check.yml | 
 | 2026-12-06 | 批次1修正-4 | golangci-lint 统一为 v2.15.0，CI 以 install-mode: goinstall 用 go.mod 工具链编译（预编译包由 Go 1.25 构建，无法分析 go 1.27.1 目标）；本地与 CI 版本必须一致，升级时两边同一提交改 | kalandramo | lint.yml, Makefile | 
 | 2026-12-06 | 批次1收口 | lint / test / contract-check 三条 CI 于 main 手动触发全绿，批次 1 正式收口；下一批次为 B3 批次 2 internal/workflow/interpreter | kalandramo | — |
+| 2026-12-06 | CR-09 | interpreter 纯函数契约由 Next(state,event,flowVersion) -> []Command 明确为 Next(state,event,flowIR) -> Transition{State,Commands}；状态必须显式返回，禁止引擎从命令反推状态 | kalandramo | B3, C15 F1, internal/workflow/interpreter | 
+| 2026-12-06 | CR-10 | interpreter 不注入 Clock；所有转换时间只取自已持久化事件的 occurred_at，重试 deadline/timer 均由该时间确定性推导 | kalandramo | B3, C15 F1/F3, wf.run_events | 
+| 2026-12-06 | CR-11 | interpreter 使用独立规范化 Flow IR，禁止直接依赖 DSL、execctx、store 与 CEL；DSL→IR 和表达式求值器由 engine 适配 | kalandramo | B3, C15 §4, depmatrix.yaml | 
+| 2026-12-06 | CR-12 | retry.max 统一定义为总尝试次数（包含首次）；同一节点各次重试使用相同 idempotency key；有副作用节点遇到 outcome_unknown 不自动重试 | kalandramo | C5 retry, B3, interpreter |
