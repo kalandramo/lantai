@@ -176,6 +176,8 @@ lantai/
 - **`agent/runtime` 不能直接 import `capability/connector`**：必须通过 `capability/broker` 暴露的接口（第 5.3 节）调用能力，这是 F4 的依赖矩阵版本。
 - **只有 `platform` 包可以同时依赖几乎所有业务域**：因为它是 bald 装配粘合层，负责把各域的 Provider 拼进 `appspec.json` 声明的 Component 树。业务域之间互相依赖一律通过接口，不允许「域 A import 域 B 具体实现」。
 - 新增一条依赖边，必须在 PR 描述里写明「为什么需要」，并更新本表（走 A5 L2）。
+- `workflow/engine` 是唯一允许同时依赖 `workflow/dsl` 与 `workflow/interpreter` 的包：
+  DSL→IR 的编译（compile.go）只在此发生，interpreter 与 dsl 互不感知（CR-11）。
 
 ---
 

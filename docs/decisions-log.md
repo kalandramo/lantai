@@ -25,3 +25,4 @@
 | 2026-12-06 | CR-10 | interpreter 不注入 Clock；所有转换时间只取自已持久化事件的 occurred_at，重试 deadline/timer 均由该时间确定性推导 | kalandramo | B3, C15 F1/F3, wf.run_events | 
 | 2026-12-06 | CR-11 | interpreter 使用独立规范化 Flow IR，禁止直接依赖 DSL、execctx、store 与 CEL；DSL→IR 和表达式求值器由 engine 适配 | kalandramo | B3, C15 §4, depmatrix.yaml | 
 | 2026-12-06 | CR-12 | retry.max 统一定义为总尝试次数（包含首次）；同一节点各次重试使用相同 idempotency key；有副作用节点遇到 outcome_unknown 不自动重试 | kalandramo | C5 retry, B3, interpreter |
+| 2026-12-06 | 批次2-compile | DSL→IR 适配器落在 internal/workflow/engine/compile.go，本段仅转换 capability/switch/end/fail；其余类型报 ErrUnsupportedNodeType；version 取发布计数而非 metadata.version；duration 的 d（天）单独解析；depmatrix 为 workflow/engine 增加 workflow/dsl 依赖 | kalandramo | B3, C15 §4, depmatrix.yaml, workflow/engine |
