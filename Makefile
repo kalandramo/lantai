@@ -33,6 +33,12 @@ lint: structure-check dep-check
 test:
 	$(GO) test ./... -race -count=1
 
+# 使用独立、已迁移的 PG16 测试库；缺少连接或服务不可用必须失败（B1 R-GATE3）。
+.PHONY: test-integration
+test-integration:
+	@test -n "$(LANTAI_TEST_DB_DSN)" || (echo 'LANTAI_TEST_DB_DSN is required (dedicated PG16 test database)' >&2; exit 1)
+	LANTAI_TEST_DB_DSN="$(LANTAI_TEST_DB_DSN)" $(GO) test -tags=integration ./internal/workflow/engine -race -count=1
+
 proto-lint:
 	$(BUF) lint
 

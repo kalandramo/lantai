@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/kalandramo/lantai/internal/execctx"
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
 	store "github.com/kalandramo/lantai/internal/workflow/store/gen"
 )
@@ -58,7 +57,7 @@ const queueCapability = "capability"
 //
 // 调用方负责开启/提交事务，以及在 ErrConcurrentUpdate 时重试。
 func (a *Applier) Apply(ctx context.Context, tr interpreter.Transition, expectedVersion int64, at time.Time) error {
-	ec, err := execctx.FromContext(ctx)
+	ec, err := transitionContext(ctx, tr)
 	if err != nil {
 		return err
 	}
@@ -70,7 +69,11 @@ func (a *Applier) Apply(ctx context.Context, tr interpreter.Transition, expected
 	if err != nil {
 		return fmt.Errorf("run_id: %w", err)
 	}
-
+	// RLS policy context belongs to the caller's transaction. Setting it here makes
+	// the tenant identity used by every statement in this Apply explicit and local.
+	if err := a.q.SetLocalTenant(ctx, ec.TenantID); err != nil {
+		return fmt.Errorf("set transaction tenant: %w", err)
+	}
 	outboxIndex := 0
 	for _, cmd := range tr.Commands {
 		if err := a.applyOne(ctx, tenantID, runID, tr.State, cmd, &outboxIndex, at); err != nil {

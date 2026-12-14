@@ -22,7 +22,7 @@ UPDATE wf.tasks t
     ORDER BY st.run_at
     LIMIT $4
     FOR UPDATE SKIP LOCKED)
-RETURNING t.task_id, t.tenant_id, t.run_id, t.node_id, t.iteration_key, t.attempt, t.payload
+RETURNING t.task_id, t.tenant_id, t.run_id, t.node_id, t.iteration_key, t.attempt, t.payload, t.lease_until
 `
 
 type ClaimTasksParams struct {
@@ -33,13 +33,14 @@ type ClaimTasksParams struct {
 }
 
 type ClaimTasksRow struct {
-	TaskID       pgtype.UUID `json:"task_id"`
-	TenantID     pgtype.UUID `json:"tenant_id"`
-	RunID        pgtype.UUID `json:"run_id"`
-	NodeID       string      `json:"node_id"`
-	IterationKey string      `json:"iteration_key"`
-	Attempt      int32       `json:"attempt"`
-	Payload      []byte      `json:"payload"`
+	TaskID       pgtype.UUID        `json:"task_id"`
+	TenantID     pgtype.UUID        `json:"tenant_id"`
+	RunID        pgtype.UUID        `json:"run_id"`
+	NodeID       string             `json:"node_id"`
+	IterationKey string             `json:"iteration_key"`
+	Attempt      int32              `json:"attempt"`
+	Payload      []byte             `json:"payload"`
+	LeaseUntil   pgtype.Timestamptz `json:"lease_until"`
 }
 
 // tenant-isolation: cross-tenant-by-design
@@ -65,6 +66,7 @@ func (q *Queries) ClaimTasks(ctx context.Context, arg ClaimTasksParams) ([]Claim
 			&i.IterationKey,
 			&i.Attempt,
 			&i.Payload,
+			&i.LeaseUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -74,4 +76,122 @@ func (q *Queries) ClaimTasks(ctx context.Context, arg ClaimTasksParams) ([]Claim
 		return nil, err
 	}
 	return items, nil
+}
+
+const completeTask = `-- name: CompleteTask :execrows
+DELETE FROM wf.tasks
+ WHERE tenant_id = $1
+   AND task_id = $2
+   AND run_id = $3
+   AND node_id = $4
+   AND attempt = $5
+   AND lease_owner = $6
+   AND lease_until = $7
+   AND lease_until > clock_timestamp()
+`
+
+type CompleteTaskParams struct {
+	TenantID           pgtype.UUID        `json:"tenant_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	RunID              pgtype.UUID        `json:"run_id"`
+	NodeID             string             `json:"node_id"`
+	Attempt            int32              `json:"attempt"`
+	Worker             pgtype.Text        `json:"worker"`
+	ExpectedLeaseUntil pgtype.Timestamptz `json:"expected_lease_until"`
+}
+
+func (q *Queries) CompleteTask(ctx context.Context, arg CompleteTaskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completeTask,
+		arg.TenantID,
+		arg.TaskID,
+		arg.RunID,
+		arg.NodeID,
+		arg.Attempt,
+		arg.Worker,
+		arg.ExpectedLeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const releaseTaskLease = `-- name: ReleaseTaskLease :execrows
+UPDATE wf.tasks
+   SET lease_owner = NULL, lease_until = NULL
+ WHERE tenant_id = $1
+   AND task_id = $2
+   AND run_id = $3
+   AND node_id = $4
+   AND attempt = $5
+   AND lease_owner = $6
+   AND lease_until = $7
+   AND lease_until > clock_timestamp()
+`
+
+type ReleaseTaskLeaseParams struct {
+	TenantID           pgtype.UUID        `json:"tenant_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	RunID              pgtype.UUID        `json:"run_id"`
+	NodeID             string             `json:"node_id"`
+	Attempt            int32              `json:"attempt"`
+	Worker             pgtype.Text        `json:"worker"`
+	ExpectedLeaseUntil pgtype.Timestamptz `json:"expected_lease_until"`
+}
+
+func (q *Queries) ReleaseTaskLease(ctx context.Context, arg ReleaseTaskLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseTaskLease,
+		arg.TenantID,
+		arg.TaskID,
+		arg.RunID,
+		arg.NodeID,
+		arg.Attempt,
+		arg.Worker,
+		arg.ExpectedLeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renewTaskLease = `-- name: RenewTaskLease :one
+UPDATE wf.tasks
+   SET lease_until = clock_timestamp() + $1::interval
+ WHERE tenant_id = $2
+   AND task_id = $3
+   AND run_id = $4
+   AND node_id = $5
+   AND attempt = $6
+   AND lease_owner = $7
+   AND lease_until = $8
+   AND lease_until > clock_timestamp()
+RETURNING lease_until
+`
+
+type RenewTaskLeaseParams struct {
+	Lease              pgtype.Interval    `json:"lease"`
+	TenantID           pgtype.UUID        `json:"tenant_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	RunID              pgtype.UUID        `json:"run_id"`
+	NodeID             string             `json:"node_id"`
+	Attempt            int32              `json:"attempt"`
+	Worker             pgtype.Text        `json:"worker"`
+	ExpectedLeaseUntil pgtype.Timestamptz `json:"expected_lease_until"`
+}
+
+func (q *Queries) RenewTaskLease(ctx context.Context, arg RenewTaskLeaseParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, renewTaskLease,
+		arg.Lease,
+		arg.TenantID,
+		arg.TaskID,
+		arg.RunID,
+		arg.NodeID,
+		arg.Attempt,
+		arg.Worker,
+		arg.ExpectedLeaseUntil,
+	)
+	var lease_until pgtype.Timestamptz
+	err := row.Scan(&lease_until)
+	return lease_until, err
 }

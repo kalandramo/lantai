@@ -239,7 +239,6 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 }
 
 const lastRunEventHash = `-- name: LastRunEventHash :one
-
 SELECT hash
   FROM wf.run_events
  WHERE tenant_id = $1 AND run_id = $2
@@ -252,8 +251,6 @@ type LastRunEventHashParams struct {
 	RunID    pgtype.UUID `json:"run_id"`
 }
 
-// 引擎热路径的全部写入。每条命令对应一条语句，语句本身不做判断（C15 F3）。
-// 所有查询都带 tenant_id 谓词：tenantcheck 会强制这一点。
 func (q *Queries) LastRunEventHash(ctx context.Context, arg LastRunEventHashParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, lastRunEventHash, arg.TenantID, arg.RunID)
 	var hash []byte
@@ -342,6 +339,18 @@ func (q *Queries) ScheduleTimer(ctx context.Context, arg ScheduleTimerParams) er
 		arg.Kind,
 		arg.FireAt,
 	)
+	return err
+}
+
+const setLocalTenant = `-- name: SetLocalTenant :exec
+
+SELECT set_config('lantai.tenant_id', $1::text, true)
+`
+
+// 引擎热路径的全部写入。每条命令对应一条语句，语句本身不做判断（C15 F3）。
+// 所有查询都带 tenant_id 谓词：tenantcheck 会强制这一点。
+func (q *Queries) SetLocalTenant(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, setLocalTenant, tenantID)
 	return err
 }
 

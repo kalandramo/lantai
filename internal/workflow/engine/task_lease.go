@@ -1,0 +1,173 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/kalandramo/lantai/internal/execctx"
+	"github.com/kalandramo/lantai/internal/workflow/interpreter"
+	store "github.com/kalandramo/lantai/internal/workflow/store/gen"
+)
+
+var (
+	ErrTaskLeaseLost    = errors.New("engine: task lease lost")
+	ErrInvalidTaskLease = errors.New("engine: invalid task lease")
+)
+
+// TaskLease identifies one acquisition of a task. Until is a fencing value:
+// after renewal or reacquisition, earlier handles cannot mutate the task.
+// Run/node/attempt and tenant identity always come from ExecContext.
+type TaskLease struct {
+	TaskID string
+	Worker string
+	Until  time.Time
+}
+
+// ClaimedTask is the tenant-tagged task returned by the cross-tenant scheduler
+// claim query. The caller must inject its identity into ExecContext before using
+// the lease for any tenant data access.
+type ClaimedTask struct {
+	Lease        TaskLease
+	TenantID     string
+	RunID        string
+	NodeID       string
+	IterationKey string
+	Attempt      int32
+	Payload      []byte
+}
+
+// ClaimTasks claims due tasks across tenants. The database connection must use
+// the dedicated claimer role described by C4; all later operations use the
+// returned tenant identity through ExecContext and RLS.
+func ClaimTasks(ctx context.Context, db TransactionSource, queue, worker string, batch int32, duration time.Duration) ([]ClaimedTask, error) {
+	if queue == "" || worker == "" || batch < 1 || duration < time.Microsecond {
+		return nil, ErrInvalidTaskLease
+	}
+	var claimed []ClaimedTask
+	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		rows, err := store.New(tx).ClaimTasks(ctx, store.ClaimTasksParams{
+			Queue: queue, Worker: text(worker), Batch: batch,
+			Lease: pgtype.Interval{Microseconds: duration.Microseconds(), Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		claimed = make([]ClaimedTask, 0, len(rows))
+		for _, row := range rows {
+			claimed = append(claimed, ClaimedTask{
+				Lease:    TaskLease{TaskID: uuidString(row.TaskID), Worker: worker, Until: row.LeaseUntil.Time},
+				TenantID: uuidString(row.TenantID), RunID: uuidString(row.RunID), NodeID: row.NodeID,
+				IterationKey: row.IterationKey, Attempt: row.Attempt, Payload: append([]byte(nil), row.Payload...),
+			})
+		}
+		return nil
+	})
+	return claimed, err
+}
+
+// ApplyTaskTransition consumes the completed task and persists all transition
+// commands and the run snapshot in one transaction. On any failure both task
+// deletion and transition writes roll back; lease expiry permits recovery.
+func ApplyTaskTransition(ctx context.Context, db TransactionSource, lease TaskLease, tr interpreter.Transition, expectedVersion int64, at time.Time) error {
+	if _, err := transitionContext(ctx, tr); err != nil {
+		return err
+	}
+	return withTaskLease(ctx, db, lease, func(tx pgx.Tx, p store.CompleteTaskParams) error {
+		rows, err := store.New(tx).CompleteTask(ctx, p)
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return ErrTaskLeaseLost
+		}
+		return NewApplier(tx).Apply(ctx, tr, expectedVersion, at)
+	})
+}
+
+// RenewTaskLease returns the new fencing value. A caller must use that handle
+// for subsequent renew/release/complete operations. Lease timing uses the
+// database clock, independently of the interpreter's persisted event time.
+func RenewTaskLease(ctx context.Context, db TransactionSource, lease TaskLease, duration time.Duration) (TaskLease, error) {
+	if duration < time.Microsecond {
+		return TaskLease{}, ErrInvalidTaskLease
+	}
+	var until pgtype.Timestamptz
+	err := withTaskLease(ctx, db, lease, func(tx pgx.Tx, p store.CompleteTaskParams) error {
+		var err error
+		until, err = store.New(tx).RenewTaskLease(ctx, store.RenewTaskLeaseParams{
+			TenantID: p.TenantID, TaskID: p.TaskID, RunID: p.RunID, NodeID: p.NodeID, Attempt: p.Attempt,
+			Worker: p.Worker, ExpectedLeaseUntil: p.ExpectedLeaseUntil,
+			Lease: pgtype.Interval{Microseconds: duration.Microseconds(), Valid: true},
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTaskLeaseLost
+		}
+		return err
+	})
+	if err != nil {
+		return TaskLease{}, err
+	}
+	lease.Until = until.Time
+	return lease, nil
+}
+
+// ReleaseTaskLease makes a still-owned task claimable again without changing
+// its persisted activity input or run state.
+func ReleaseTaskLease(ctx context.Context, db TransactionSource, lease TaskLease) error {
+	return withTaskLease(ctx, db, lease, func(tx pgx.Tx, p store.CompleteTaskParams) error {
+		rows, err := store.New(tx).ReleaseTaskLease(ctx, store.ReleaseTaskLeaseParams(p))
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return ErrTaskLeaseLost
+		}
+		return nil
+	})
+}
+
+func withTaskLease(ctx context.Context, db TransactionSource, lease TaskLease, f func(pgx.Tx, store.CompleteTaskParams) error) error {
+	ec, err := execctx.NodeFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	if lease.Worker == "" || lease.Until.IsZero() {
+		return ErrInvalidTaskLease
+	}
+	taskID, err := parseUUID(lease.TaskID)
+	if err != nil {
+		return fmt.Errorf("task_id: %w", err)
+	}
+	tenantID, err := parseUUID(ec.TenantID)
+	if err != nil {
+		return fmt.Errorf("tenant_id: %w", err)
+	}
+	runID, err := parseUUID(ec.RunID)
+	if err != nil {
+		return fmt.Errorf("run_id: %w", err)
+	}
+	attempt, err := attempt32(ec.Attempt)
+	if err != nil {
+		return err
+	}
+	p := store.CompleteTaskParams{
+		TenantID: tenantID, TaskID: taskID, RunID: runID, NodeID: ec.NodeID, Attempt: attempt,
+		Worker: text(lease.Worker), ExpectedLeaseUntil: ts(lease.Until),
+	}
+	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := store.New(tx).SetLocalTenant(ctx, ec.TenantID); err != nil {
+			return fmt.Errorf("set transaction tenant: %w", err)
+		}
+		return f(tx, p)
+	})
+}
+
+func uuidString(id pgtype.UUID) string {
+	b := id.Bytes
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

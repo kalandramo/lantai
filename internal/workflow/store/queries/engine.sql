@@ -1,6 +1,9 @@
 -- 引擎热路径的全部写入。每条命令对应一条语句，语句本身不做判断（C15 F3）。
 -- 所有查询都带 tenant_id 谓词：tenantcheck 会强制这一点。
 
+-- name: SetLocalTenant :exec
+SELECT set_config('lantai.tenant_id', @tenant_id::text, true);
+
 -- name: LastRunEventHash :one
 SELECT hash
   FROM wf.run_events

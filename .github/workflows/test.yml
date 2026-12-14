@@ -35,3 +35,7 @@ jobs:
           git diff --cached --exit-code -- '**/*.sql.go' \
             || (echo "sqlc 生成结果与仓库不一致，请本地跑 make sqlc-generate 并提交" && exit 1)
       - run: make test
+      - name: PostgreSQL 16 事务与故障验收
+        env:
+          LANTAI_TEST_DB_DSN: postgres://postgres:lantai@localhost:5432/lantai?sslmode=disable
+        run: make test-integration

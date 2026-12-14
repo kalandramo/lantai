@@ -1,0 +1,42 @@
+# P0 底座与事务验收阶段
+
+日期：2026-12-15。基线：cdf573c。依据：A1 总设计、B1 P0.0/P0.3/P0.4、B2 G1、C15 与已接受的 CR-09 至 CR-24。
+
+## 本阶段交付
+
+1. 核对已有决议，登记尚未裁决的契约冲突；不把旧文档中的“等待 Q1/Q2”重新作为前置审批。
+2. 通过 appspec 与 bald Provider 启动最小 workflow-engine 服务，验证健康检查、逆序停机、审计和租户注册；生成物只由生成器维护。
+3. 给现有事务应用器补齐生产可用的事务入口和真实 PostgreSQL 16 集成验收：提交、回滚、乐观锁冲突、重复输入、租户隔离、连接中断恢复。测试数据库不可达必须失败，不能 Skip。
+4. CI 执行同一套验收，记录 G1 缺项和后续 B3/B4 工作。
+
+本阶段不宣称 G1 全包冻结或 G2 通过；worker 完整调度、CEL、沙箱、飞书、10 万 Run 压测仍按原路线图推进。
+
+## A5 变更提案（待确认，不是已接受决议）
+
+| 编号 | 级别 | 冲突与拟议处理 | 影响与回退 |
+|---|---|---|---|
+| P0-CR-01 | L3 | CR-16/编译器允许超时 approve/fail，而 AGENTS F10、C15 和 C5 字段表只允许 escalate/reject/manual。拟删除超时自动批准；reject 输出拒绝，manual 保留人工待办并通知人工接管，escalate 转交指定升级人且不得自动批准。无配置时报校验错误。 | 修改 Schema/DSL/解释器及测试；已发布 Flow 不原地改写，旧运行需版本迁移方案后才启用。确认前不修改该行为。 |
+| P0-CR-02 | L2 | C4/C6 缺少 CR-24 已实现的 pending 占位状态。拟明确 pending 由引擎事务创建，Broker 原子领取为 in_flight；仅成功结果可复用，outcome_unknown 不自动重试。 | 明确状态所有权，不在本阶段假造完整 Broker；兼容新增状态，回退须停派发后处理 pending。 |
+| P0-CR-03 | L2 | C15 指定 internal/bootstrap 为 bald owned 生成物，同时声称只有 platform 可 import appkit。拟允许生成器维护的 bootstrap 和纯装配 cmd import bald 装配 API，业务域仍禁止。业务 Provider 适配器一律放 platform。 | 不改变业务域依赖方向；若生成器支持不泄露 appkit 的入口，则优先无需例外的布局。 |
+| P0-CR-04 | L3 | A1 插件生命周期方法与 C7 三个 RPC 不一致。拟保留三 RPC 为当前线协议，其余生命周期由宿主内部编排；若需要新增 RPC，单独定协议版本。 | 本阶段不实现插件宿主，确认后更新对应章节；不预留 proto 字段。 |
+| P0-CR-05 | L3 | C5 wait.until 写时间表达式，CR-15 和实现注释提到 CEL 复评。拟维持 CR-15 的显式不支持，本阶段不扩展 until，待 B3 明确时间/条件二者之一及唤醒来源后实现。 | 不改变现有行为，仅登记决策依赖。 |
+
+CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_events 使用 CR-20，aud.audit_events 按 C10 单独定义。二者属于不同数据流。
+
+## 验收证据
+
+2026-12-15 在 PostgreSQL 16.16 空数据库 `lantai_b3_acceptance_20261215` 上执行 migrations 1、2、3、6、7，全部成功。
+
+- `make test-integration`：通过，含事务原子性、快照/事件序号、乐观锁竞争、重复提交、RLS、连接中断后重试，以及任务领取/续租/旧租约 fencing/释放/过期重领/任务完成原子性。集成测试要求 `LANTAI_TEST_DB_DSN`，缺失即失败。
+- `make structure-check dep-check tenant-isolation-check capability-lint`：全部通过。Capability lint 对既有 `contract.revert_status.v2` 给出无补偿警告。
+- `make sqlc-generate`：通过。
+- `bash /Users/moweilong/.agents/skills/dev/scripts/gate-all.sh --root . --json --base cdf573c --native-arch tools/depcheck --race --allow-mod-changes`：build、vet、test、race、lint 通过；原生架构契约由 dep-check 验证通过。
+- 独立审阅：未发现当前阶段范围内的 blocking/major 问题；审阅确认 timer/outbox 领取与派发循环仍属未完成项。
+
+本次已证明持久化命令写入和事务回滚，但还没有实现 timer 到期扫描、signal 匹配/消费入口、outbox 发布器及其租约恢复，也没有从事件日志重建解释器状态的回放入口。因此不能据此宣称 B3 调度闭环完成。
+
+## 后续门槛
+
+新增待裁决项 P0-CR-06：A1 §7.5 要求从持久状态/事件计算并恢复工作流；B2 C10 定义的事件名与 payload 字段和当前解释器事件不同，且当前部分 `eventPayload` 会丢弃 `node_id`、`attempt`。在统一事件目录并补齐 schema 前，无法可靠实现事件回放。此冲突按 AGENTS.md 的 A5 流程提交变更单，不由本阶段自行裁决。
+
+B3 下一阶段应先解决 P0-CR-06 和状态装载/回放契约，再实现 timer 到期领取与 firing 事务、signal 幂等接收和匹配、outbox 至少一次发布与确认/租约恢复，并用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。
