@@ -40,7 +40,7 @@ CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_e
 2026-12-15 追加验证：任务完成入口现在要求命令列表以唯一的 `AppendRunEvent` 开头，且事件必须是当前节点/attempt 的成功或失败事件；拒绝其后附加第二条持久化事件。独立复审确认该检查覆盖 `Applier` 的全部事件写入路径。新增“合法首事件后追加异节点事件或 `run.cancelled`”回归用例。
 
 - `make test` 与 `gate-all.sh --race`：全仓 race 测试、build、vet、lint 通过；`structure-check`、`dep-check`、`tenant-isolation-check`、`capability-lint` 通过。Capability lint 仍仅提示既有 `contract.revert_status.v2` 无补偿警告。
-- 本轮再次尝试运行 PG 集成测试时，现有 PG16 测试容器的映射端口可达但本地 DSN 密码不匹配，测试未启动；本轮新增项已有 race 单测覆盖。前述同一测试库的成功集成记录（含 `ReceiveSignal`）仍是当前集成证据。
+- 本轮首次重跑 PG 集成测试时使用的本地 DSN 密码不匹配，测试未启动；改用测试容器配置的凭据后，在 `lantai_b3_finalcheck` 上重新运行 `make test-integration` 并通过。
 
 本次已证明持久化命令写入和事务回滚，但还没有实现 timer 到期扫描、signal 匹配/消费入口、outbox 发布器及其租约恢复，也没有从事件日志重建解释器状态的回放入口。因此不能据此宣称 B3 调度闭环完成。
 
