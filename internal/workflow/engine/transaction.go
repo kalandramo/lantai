@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/kalandramo/lantai/internal/execctx"
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
 )
+
+var ErrTaskTransitionMismatch = errors.New("engine: transition event does not match claimed work item")
 
 // TransactionSource is implemented by pgx.Conn and pgxpool.Pool.
 type TransactionSource interface {
@@ -41,4 +44,20 @@ func transitionContext(ctx context.Context, tr interpreter.Transition) (execctx.
 		return execctx.ExecContext{}, fmt.Errorf("%w: transition identity differs from execution context", execctx.ErrIncompleteContext)
 	}
 	return ec, nil
+}
+
+func firstTransitionEvent(tr interpreter.Transition) (*interpreter.AppendRunEvent, error) {
+	if len(tr.Commands) == 0 {
+		return nil, ErrTaskTransitionMismatch
+	}
+	event, ok := tr.Commands[0].(*interpreter.AppendRunEvent)
+	if !ok || event == nil {
+		return nil, ErrTaskTransitionMismatch
+	}
+	for _, command := range tr.Commands[1:] {
+		if _, ok := command.(*interpreter.AppendRunEvent); ok {
+			return nil, ErrTaskTransitionMismatch
+		}
+	}
+	return event, nil
 }

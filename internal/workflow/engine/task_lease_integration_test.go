@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kalandramo/lantai/internal/execctx"
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
@@ -60,6 +61,29 @@ func TestTaskLeaseLifecycleAndAtomicCompletion(t *testing.T) {
 	if _, err := admin.Exec(ctx, "GRANT SELECT, UPDATE ON wf.tasks TO "+role); err != nil {
 		t.Fatal(err)
 	}
+	signalRole := "lantai_signal_it_" + hex.EncodeToString(suffix[:])
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+signalRole+" NOSUPERUSER NOBYPASSRLS"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(cleanup, "DROP OWNED BY "+signalRole); err != nil {
+			t.Error(err)
+		}
+		if _, err := admin.Exec(cleanup, "DROP ROLE "+signalRole); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := admin.Exec(ctx, "GRANT USAGE ON SCHEMA wf TO "+signalRole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "GRANT SELECT, UPDATE ON wf.runs TO "+signalRole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "GRANT SELECT, INSERT ON wf.signals TO "+signalRole); err != nil {
+		t.Fatal(err)
+	}
 
 	tenantID, workspaceID := "a2000000-0000-4000-8000-000000000001", "b3000000-0000-4000-8000-000000000002"
 	runID, flowID, taskID := "c4000000-0000-4000-8000-000000000003", "d5000000-0000-4000-8000-000000000004", "e6000000-0000-4000-8000-000000000005"
@@ -103,6 +127,28 @@ func TestTaskLeaseLifecycleAndAtomicCompletion(t *testing.T) {
 	ctx, err = execctx.Inject(ctx, ec)
 	if err != nil {
 		t.Fatal(err)
+	}
+	signalApp := roleTransactionSource{pool: admin, role: signalRole}
+	inserted, err := ReceiveSignal(ctx, signalApp, "approval", "callback-1", []byte("{\"approved\":true}"), at)
+	if err != nil || !inserted {
+		t.Fatalf("first signal delivery was not persisted: inserted=%t err=%v", inserted, err)
+	}
+	inserted, err = ReceiveSignal(ctx, signalApp, "approval", "callback-1", []byte("{\"approved\":false}"), at.Add(time.Second))
+	if err != nil || inserted {
+		t.Fatalf("duplicate signal was not deduplicated: inserted=%t err=%v", inserted, err)
+	}
+	var signalCount int
+	if err := admin.QueryRow(ctx, "SELECT count(*) FROM wf.signals WHERE tenant_id=$1 AND run_id=$2 AND name='approval' AND dedup_key='callback-1' AND payload=$3::jsonb AND received_at=$4", tenantID, runID, "{\"approved\":true}", at).Scan(&signalCount); err != nil || signalCount != 1 {
+		t.Fatalf("duplicate delivery changed original signal: count=%d err=%v", signalCount, err)
+	}
+	otherEC := ec
+	otherEC.TenantID = "a2000000-0000-4000-8000-000000000009"
+	otherCtx, err := execctx.Inject(ctx, otherEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReceiveSignal(otherCtx, signalApp, "approval", "callback-2", []byte("{}"), at); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant Run must be invisible to signal receiver, got %v", err)
 	}
 	renewed, err := RenewTaskLease(ctx, admin, first[0].Lease, time.Hour)
 	if err != nil {

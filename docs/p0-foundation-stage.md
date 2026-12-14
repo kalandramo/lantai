@@ -21,20 +21,26 @@
 | P0-CR-04 | L3 | A1 插件生命周期方法与 C7 三个 RPC 不一致。拟保留三 RPC 为当前线协议，其余生命周期由宿主内部编排；若需要新增 RPC，单独定协议版本。 | 本阶段不实现插件宿主，确认后更新对应章节；不预留 proto 字段。 |
 | P0-CR-05 | L3 | C5 wait.until 写时间表达式，CR-15 和实现注释提到 CEL 复评。拟维持 CR-15 的显式不支持，本阶段不扩展 until，待 B3 明确时间/条件二者之一及唤醒来源后实现。 | 不改变现有行为，仅登记决策依赖。 |
 | P0-CR-06 | L2 | A1 §7.5 要求持久状态恢复/事件回放；B2 C10 的事件目录与解释器 `EventKind`、`eventPayload` 字段不一致。拟以被批准的一份目录为唯一 canonical contract，统一解释器事件、持久化 payload、Schema 和回放测试；未裁决前不实现回放。 | 可能影响已写入的 `wf.run_events`。需定义 schema/version 兼容与历史数据重放规则后再迁移。 |
-| P0-CR-07 | L2 | A1 要求 timer/outbox 调度恢复，但 AGENTS.md/C15 F8 只豁免 `ClaimTasks` 跨租户读取；timer/outbox 目前没有领取 API/租约字段。拟将严格限定的 `ClaimDueTimers`、`ClaimOutbox` 列为调度白名单查询：每条 SQL 写明 `cross-tenant-by-design`，只返回工作项身份和 tenant_id；后续读写必须切换 tenant ExecContext 并受 RLS 保护，发布确认采用至少一次语义。 | 需同步更新 AGENTS.md、C15、B2 schema/SQL 契约；若不批准，则需先定义可靠的租户枚举/逐租户扫描接口。不能直接新增跨租户查询。 |
+| P0-CR-07 | L2 | A1 要求 timer/outbox 调度恢复，而 AGENTS.md/C15 F8 只豁免 `ClaimTasks` 跨租户读取。采用逐租户调度 API：领取函数只从 `ExecContext` 取 tenant_id，查询带租户条件并受 RLS 保护，不扩大白名单；平台仍需定义可靠地产生逐租户 scheduler context 的机制。 | 不改现有表或白名单；先由平台架构明确租户任务分配与公平调度机制，再实现 timer/outbox 领取与恢复。 |
 
 CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_events 使用 CR-20，aud.audit_events 按 C10 单独定义。二者属于不同数据流。
 
 ## 验收证据
 
-2026-12-15 在 PostgreSQL 16.16 空数据库 `lantai_b3_acceptance_20261215` 上执行 migrations 1、2、3、6、7，全部成功。
+2026-12-15 在 PostgreSQL 16.16 空数据库 `lantai_b3_finalcheck` 上执行 migrations 1、2、3、6、7，全部成功。
 
-- `make test-integration`：通过，含事务原子性、快照/事件序号、乐观锁竞争、重复提交、RLS、连接中断后重试，以及任务领取/续租/旧租约 fencing/释放/过期重领/任务完成原子性。集成测试要求 `LANTAI_TEST_DB_DSN`，缺失即失败。
+- `LANTAI_TEST_DB_DSN=... make test-integration`：在上述空库通过，含事务原子性、快照/事件序号、乐观锁竞争、重复提交、RLS、连接中断后重试，以及任务领取/续租/旧租约 fencing/释放/过期重领/任务完成原子性和 `ReceiveSignal` 租户隔离/重复去重。集成测试要求 `LANTAI_TEST_DB_DSN`，缺失即失败。
 - `make structure-check dep-check tenant-isolation-check capability-lint`：全部通过。Capability lint 对既有 `contract.revert_status.v2` 给出无补偿警告。
 - `make sqlc-generate`：通过。
 - `bash /Users/moweilong/.agents/skills/dev/scripts/gate-all.sh --root . --json --base cdf573c --native-arch tools/depcheck --race --allow-mod-changes`：build、vet、test、race、lint 通过；原生架构契约由 dep-check 验证通过。
 - 独立审阅：未发现当前阶段范围内的 blocking/major 问题；审阅确认 timer/outbox 领取与派发循环仍属未完成项。
 - `go test ./internal/workflow/interpreter -run='^$' -fuzz=FuzzReplayIsByteDeterministic -fuzztime=3s`：通过，312,442 次执行；独立复核该用例通过。
+- PostgreSQL 16 集成覆盖 `ReceiveSignal`：同一 `(tenant, run, name, dedup_key)` 重复提交只保留首次 payload，缺失/越租户 Run 被 RLS 与租户条件拒绝。
+
+2026-12-15 追加验证：任务完成入口现在要求命令列表以唯一的 `AppendRunEvent` 开头，且事件必须是当前节点/attempt 的成功或失败事件；拒绝其后附加第二条持久化事件。独立复审确认该检查覆盖 `Applier` 的全部事件写入路径。新增“合法首事件后追加异节点事件或 `run.cancelled`”回归用例。
+
+- `make test` 与 `gate-all.sh --race`：全仓 race 测试、build、vet、lint 通过；`structure-check`、`dep-check`、`tenant-isolation-check`、`capability-lint` 通过。Capability lint 仍仅提示既有 `contract.revert_status.v2` 无补偿警告。
+- 本轮再次尝试运行 PG 集成测试时，现有 PG16 测试容器的映射端口可达但本地 DSN 密码不匹配，测试未启动；本轮新增项已有 race 单测覆盖。前述同一测试库的成功集成记录（含 `ReceiveSignal`）仍是当前集成证据。
 
 本次已证明持久化命令写入和事务回滚，但还没有实现 timer 到期扫描、signal 匹配/消费入口、outbox 发布器及其租约恢复，也没有从事件日志重建解释器状态的回放入口。因此不能据此宣称 B3 调度闭环完成。
 
@@ -50,7 +56,7 @@ P0-CR-06 的具体差异：A1 §7.5 要求从持久状态/事件恢复工作流�
 | FR-WF-03 纯函数解释器 | internal/workflow/interpreter 无 IO；TestReplayIsByteDeterministic 与 FuzzReplayIsByteDeterministic | fuzz 针对 demo flow 的合法事件路径，检查分支、时间变化、重放输出一致和输入不变（本次 3 秒运行 312,442 次）。这不是任意事件序列的全状态机属性证明；生产持久事件的解码/回放仍因 P0-CR-06 未完成 |
 | FR-WF-04 状态与后续任务/定时器/outbox 同事务 | `ApplyTransition`、`ApplyTaskTransition`；PG16 回滚、断连与竞争集成测试 | 应用命令原子性已证；完整 worker 执行循环及事务内重算未证 |
 | FR-WF-05 任务租约、心跳、过期接管 | `task_lease.go`；PG16 竞争、续租 fencing、过期重领测试 | 已证 |
-| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | Interpreter 生成/消费命令和表结构已存在；缺 timer 扫描、signal 入站匹配及恢复入口 | 未完成 |
+| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | 表结构与 Interpreter 命令存在；新增 ReceiveSignal 对具体 Run 进行租户内、幂等写入；缺 timer 到期调度、signal 匹配与消费、重启后的事件恢复 | 未完成，只有信号接收持久化子能力 |
 | P0.5 / NFR-PERF-02 崩溃注入、100k Run、调度 P95 | 当前无 workflow benchmark/load harness；已有断连事务测试，不等同进程崩溃与规模测量 | 未完成 |
 
 因此本阶段完成的是事务与任务租约纵向切片。B3 的完整验收还需要补齐 wait/signal/timer/outbox 执行循环、故障接管、规模测试，以及 D3/D4/D5 对应的可执行方案和数据；不能将单次 `make test-integration` 通过外推为这些项目已通过。

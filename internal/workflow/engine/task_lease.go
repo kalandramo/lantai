@@ -74,8 +74,17 @@ func ClaimTasks(ctx context.Context, db TransactionSource, queue, worker string,
 // commands and the run snapshot in one transaction. On any failure both task
 // deletion and transition writes roll back; lease expiry permits recovery.
 func ApplyTaskTransition(ctx context.Context, db TransactionSource, lease TaskLease, tr interpreter.Transition, expectedVersion int64, at time.Time) error {
-	if _, err := transitionContext(ctx, tr); err != nil {
+	ec, err := transitionContext(ctx, tr)
+	if err != nil {
 		return err
+	}
+	event, err := firstTransitionEvent(tr)
+	if err != nil {
+		return err
+	}
+	if (event.EventKind != interpreter.EvNodeSucceeded && event.EventKind != interpreter.EvNodeFailed) ||
+		event.NodeID != ec.NodeID || event.Attempt != ec.Attempt {
+		return ErrTaskTransitionMismatch
 	}
 	return withTaskLease(ctx, db, lease, func(tx pgx.Tx, p store.CompleteTaskParams) error {
 		rows, err := store.New(tx).CompleteTask(ctx, p)
