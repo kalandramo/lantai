@@ -34,11 +34,25 @@ CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_e
 - `make sqlc-generate`：通过。
 - `bash /Users/moweilong/.agents/skills/dev/scripts/gate-all.sh --root . --json --base cdf573c --native-arch tools/depcheck --race --allow-mod-changes`：build、vet、test、race、lint 通过；原生架构契约由 dep-check 验证通过。
 - 独立审阅：未发现当前阶段范围内的 blocking/major 问题；审阅确认 timer/outbox 领取与派发循环仍属未完成项。
+- `go test ./internal/workflow/interpreter -run='^$' -fuzz=FuzzReplayIsByteDeterministic -fuzztime=3s`：通过，312,442 次执行；独立复核该用例通过。
 
 本次已证明持久化命令写入和事务回滚，但还没有实现 timer 到期扫描、signal 匹配/消费入口、outbox 发布器及其租约恢复，也没有从事件日志重建解释器状态的回放入口。因此不能据此宣称 B3 调度闭环完成。
 
 ## 后续门槛
 
 P0-CR-06 的具体差异：A1 §7.5 要求从持久状态/事件恢复工作流；B2 C10 定义的事件名与 payload 字段和当前解释器事件不同，且当前部分 `eventPayload` 会丢弃 `node_id`、`attempt`。统一事件目录和 schema 之前，无法可靠实现事件回放。P0-CR-07 则明确了全局调度查询与当前 tenant-isolation 白名单的冲突。两项均按 AGENTS.md 的 A5 流程待裁决。
+
+### B3 SRS 对照
+
+| B1 SRS / A1 P0 项 | 当前证据 | 状态 |
+|---|---|---|
+| FR-WF-02 DSL 发布静态校验 | `internal/workflow/dsl/check_test.go`、`internal/workflow/engine/compile_test.go` | 已有实现与样例测试；尚未对照完整 D4 校验用例集 |
+| FR-WF-03 纯函数解释器 | internal/workflow/interpreter 无 IO；TestReplayIsByteDeterministic 与 FuzzReplayIsByteDeterministic | fuzz 针对 demo flow 的合法事件路径，检查分支、时间变化、重放输出一致和输入不变（本次 3 秒运行 312,442 次）。这不是任意事件序列的全状态机属性证明；生产持久事件的解码/回放仍因 P0-CR-06 未完成 |
+| FR-WF-04 状态与后续任务/定时器/outbox 同事务 | `ApplyTransition`、`ApplyTaskTransition`；PG16 回滚、断连与竞争集成测试 | 应用命令原子性已证；完整 worker 执行循环及事务内重算未证 |
+| FR-WF-05 任务租约、心跳、过期接管 | `task_lease.go`；PG16 竞争、续租 fencing、过期重领测试 | 已证 |
+| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | Interpreter 生成/消费命令和表结构已存在；缺 timer 扫描、signal 入站匹配及恢复入口 | 未完成 |
+| P0.5 / NFR-PERF-02 崩溃注入、100k Run、调度 P95 | 当前无 workflow benchmark/load harness；已有断连事务测试，不等同进程崩溃与规模测量 | 未完成 |
+
+因此本阶段完成的是事务与任务租约纵向切片。B3 的完整验收还需要补齐 wait/signal/timer/outbox 执行循环、故障接管、规模测试，以及 D3/D4/D5 对应的可执行方案和数据；不能将单次 `make test-integration` 通过外推为这些项目已通过。
 
 B3 下一阶段应先解决 P0-CR-06（事件目录和回放契约）与 P0-CR-07（调度租户隔离边界），再实现 timer 到期领取与 firing 事务、signal 幂等接收和匹配、outbox 至少一次发布与确认/租约恢复，并用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。

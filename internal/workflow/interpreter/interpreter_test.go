@@ -526,6 +526,73 @@ func TestReplayIsByteDeterministic(t *testing.T) {
 	}
 }
 
+func FuzzReplayIsByteDeterministic(f *testing.F) {
+	f.Add(false, int64(0))
+	f.Add(true, int64(3600))
+	f.Fuzz(func(t *testing.T, vip bool, offsetSeconds int64) {
+		const yearSeconds = int64(365 * 24 * 60 * 60)
+		seconds := offsetSeconds % yearSeconds
+		base := t0.Add(time.Duration(seconds) * time.Second)
+		flow := demoFlow(t)
+		interpreter := New(stubEval{truthy: map[string]bool{"inputs.vip": vip}})
+		inputs := "{\"vip\":false}"
+		if vip {
+			inputs = "{\"vip\":true}"
+		}
+		events := []Event{
+			started(1, base, inputs),
+			succeeded(2, base.Add(time.Second), "fetch", 1, "{\"ok\":true}"),
+		}
+		if vip {
+			events = append(events, succeeded(3, base.Add(2*time.Second), "notify", 1, "{\"sent\":true}"))
+		}
+
+		initial := newState()
+		initialJSON, err := json.Marshal(initial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state1, commands1, err := interpreter.Fold(initial, events, flow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state2, commands2, err := interpreter.Fold(initial, events, flow)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		stateJSON1, err := json.Marshal(state1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stateJSON2, err := json.Marshal(state2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commandJSON1, err := MarshalCommands(commands1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commandJSON2, err := MarshalCommands(commands2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(stateJSON1, stateJSON2) || !bytes.Equal(commandJSON1, commandJSON2) {
+			t.Fatal("同一事件序列重放产生了不同状态或命令")
+		}
+		afterJSON, err := json.Marshal(initial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(initialJSON, afterJSON) {
+			t.Fatal("Fold 修改了输入状态")
+		}
+		if state1.Status != StatusSucceeded {
+			t.Fatalf("合法完成序列应终结 Run，got %s", state1.Status)
+		}
+	})
+}
+
 func TestNewFlowRejectsInvalidIR(t *testing.T) {
 	_, err := NewFlow("demo", 1, "start", nil)
 	if !errors.Is(err, ErrEmptyFlow) {
