@@ -20,6 +20,8 @@
 | P0-CR-03 | L2 | C15 指定 internal/bootstrap 为 bald owned 生成物，同时声称只有 platform 可 import appkit。拟允许生成器维护的 bootstrap 和纯装配 cmd import bald 装配 API，业务域仍禁止。业务 Provider 适配器一律放 platform。 | 不改变业务域依赖方向；若生成器支持不泄露 appkit 的入口，则优先无需例外的布局。 |
 | P0-CR-04 | L3 | A1 插件生命周期方法与 C7 三个 RPC 不一致。拟保留三 RPC 为当前线协议，其余生命周期由宿主内部编排；若需要新增 RPC，单独定协议版本。 | 本阶段不实现插件宿主，确认后更新对应章节；不预留 proto 字段。 |
 | P0-CR-05 | L3 | C5 wait.until 写时间表达式，CR-15 和实现注释提到 CEL 复评。拟维持 CR-15 的显式不支持，本阶段不扩展 until，待 B3 明确时间/条件二者之一及唤醒来源后实现。 | 不改变现有行为，仅登记决策依赖。 |
+| P0-CR-06 | L2 | A1 §7.5 要求持久状态恢复/事件回放；B2 C10 的事件目录与解释器 `EventKind`、`eventPayload` 字段不一致。拟以被批准的一份目录为唯一 canonical contract，统一解释器事件、持久化 payload、Schema 和回放测试；未裁决前不实现回放。 | 可能影响已写入的 `wf.run_events`。需定义 schema/version 兼容与历史数据重放规则后再迁移。 |
+| P0-CR-07 | L2 | A1 要求 timer/outbox 调度恢复，但 AGENTS.md/C15 F8 只豁免 `ClaimTasks` 跨租户读取；timer/outbox 目前没有领取 API/租约字段。拟将严格限定的 `ClaimDueTimers`、`ClaimOutbox` 列为调度白名单查询：每条 SQL 写明 `cross-tenant-by-design`，只返回工作项身份和 tenant_id；后续读写必须切换 tenant ExecContext 并受 RLS 保护，发布确认采用至少一次语义。 | 需同步更新 AGENTS.md、C15、B2 schema/SQL 契约；若不批准，则需先定义可靠的租户枚举/逐租户扫描接口。不能直接新增跨租户查询。 |
 
 CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_events 使用 CR-20，aud.audit_events 按 C10 单独定义。二者属于不同数据流。
 
@@ -37,6 +39,6 @@ CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_e
 
 ## 后续门槛
 
-新增待裁决项 P0-CR-06：A1 §7.5 要求从持久状态/事件计算并恢复工作流；B2 C10 定义的事件名与 payload 字段和当前解释器事件不同，且当前部分 `eventPayload` 会丢弃 `node_id`、`attempt`。在统一事件目录并补齐 schema 前，无法可靠实现事件回放。此冲突按 AGENTS.md 的 A5 流程提交变更单，不由本阶段自行裁决。
+P0-CR-06 的具体差异：A1 §7.5 要求从持久状态/事件恢复工作流；B2 C10 定义的事件名与 payload 字段和当前解释器事件不同，且当前部分 `eventPayload` 会丢弃 `node_id`、`attempt`。统一事件目录和 schema 之前，无法可靠实现事件回放。P0-CR-07 则明确了全局调度查询与当前 tenant-isolation 白名单的冲突。两项均按 AGENTS.md 的 A5 流程待裁决。
 
-B3 下一阶段应先解决 P0-CR-06 和状态装载/回放契约，再实现 timer 到期领取与 firing 事务、signal 幂等接收和匹配、outbox 至少一次发布与确认/租约恢复，并用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。
+B3 下一阶段应先解决 P0-CR-06（事件目录和回放契约）与 P0-CR-07（调度租户隔离边界），再实现 timer 到期领取与 firing 事务、signal 幂等接收和匹配、outbox 至少一次发布与确认/租约恢复，并用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。
