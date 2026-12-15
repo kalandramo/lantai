@@ -50,7 +50,11 @@ outbox 改动后再次执行：`make test-integration`（PG16）通过；`gate-a
 
 追加 outbox 进程崩溃注入：PG16 集成测试通过。子进程在持有待发 outbox 行锁、进入发布回调后退出；父进程验证事务回滚、记录仍待发布，并以同一 outbox_id 重试成功。该测试验证 outbox 发布器的进程崩溃恢复，不等价于完整 workflow worker 的任务执行崩溃测试。
 
-本次已证明持久化命令写入和事务回滚，并实现 outbox 的租户内至少一次发布与失败重试。但还没有实现 timer 到期扫描、signal 匹配/消费入口、平台级租户调度，也没有从事件日志重建解释器状态的回放入口。因此不能据此宣称 B3 调度闭环完成。
+新增逐租户 timer 到期处理原语 `ProcessDueTimers`：在 `ExecContext` tenant 下用 `FOR UPDATE SKIP LOCKED` 锁定到期 timer，回调与 `fired_at` 更新位于同一事务；PG16 集成测试验证回调失败时 timer 标记和回调数据库写入一起回滚、跨租户不可见、并发 worker 跳过锁定行。它尚未绑定解释器 timer 事件与 Run 状态迁移，也没有完整 worker 崩溃接管测试。
+
+timer 原语追加进程崩溃注入：PG16 race 集成测试通过。子进程在 timer 回调已写入 outbox、仍持有 timer 事务时退出；父进程确认 timer 仍待处理且回调写入已回滚，随后重试并在同一事务提交 fired 标记和 outbox 写入。该证据只覆盖 timer 回调原语，不代表完整 workflow worker 的任务执行、解释器推进和租约接管已通过进程崩溃验收。
+
+本阶段已证明持久化命令写入和事务回滚，并实现 outbox 租户内至少一次发布及 timer 租户内领取/事务回调原语。但 signal 匹配/消费入口、timer 到解释器的状态推进、平台级租户公平调度和事件日志回放仍未完成，因此不能据此宣称 B3 调度闭环完成。
 
 ## 后续门槛
 
@@ -70,9 +74,9 @@ CR-07 已有的底层依据是 `cp.tenants` 有 `active/suspended/deleted` 状�
 | FR-WF-03 纯函数解释器 | internal/workflow/interpreter 无 IO；TestReplayIsByteDeterministic 与 FuzzReplayIsByteDeterministic | fuzz 针对 demo flow 的合法事件路径，检查分支、时间变化、重放输出一致和输入不变（本次 3 秒运行 312,442 次）。这不是任意事件序列的全状态机属性证明；生产持久事件的解码/回放仍因 P0-CR-06 未完成 |
 | FR-WF-04 状态与后续任务/定时器/outbox 同事务 | `ApplyTransition`、`ApplyTaskTransition`；PG16 回滚、断连与竞争集成测试 | 应用命令原子性已证；outbox 后续发布具备事务锁和至少一次重试；完整 worker 执行循环及事务内重算未证 |
 | FR-WF-05 任务租约、心跳、过期接管 | `task_lease.go`；PG16 竞争、续租 fencing、过期重领测试 | 已证 |
-| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | 表结构与 Interpreter 命令存在；ReceiveSignal 租户内幂等写入；outbox 逐租户发布可从失败事务重试；缺 timer 到期调度、signal 匹配与消费、重启后的事件恢复 | 未完成 |
+| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | 表结构与 Interpreter 命令存在；ReceiveSignal 租户内幂等写入；timer 到期领取/回调/标记具备逐租户事务原语；outbox 逐租户发布可重试；缺 timer 到解释器状态推进、signal 匹配消费、重启后的事件恢复 | 未完成 |
 | P0.5 / NFR-PERF-02 崩溃注入、100k Run、调度 P95 | 当前无 workflow benchmark/load harness；已有断连事务测试，不等同进程崩溃与规模测量 | 未完成 |
 
 因此本阶段完成的是事务与任务租约纵向切片。B3 的完整验收还需要补齐 wait/signal/timer/outbox 执行循环、故障接管、规模测试，以及 D3/D4/D5 对应的可执行方案和数据；不能将单次 `make test-integration` 通过外推为这些项目已通过。
 
-B3 下一阶段应先解决 P0-CR-06（事件目录和回放契约）与 P0-CR-07（平台级租户调度机制），再实现 timer 到期领取与 firing 事务、signal 匹配/消费、回放入口及平台公平调度闭环；outbox 租户内至少一次发布原语已有实现。随后用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。
+B3 下一阶段应先解决 P0-CR-01、P0-CR-06 与 P0-CR-07，再把 `ProcessDueTimers` 接到已裁决的解释器事件和 Run 事务，补齐 signal 匹配/消费、回放入口及平台公平调度闭环；outbox 发布和 timer 到期领取原语已有租户内实现。随后用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。

@@ -66,6 +66,23 @@ ON CONFLICT (timer_id) DO NOTHING;
 DELETE FROM wf.timers
  WHERE tenant_id = @tenant_id AND timer_id = @timer_id;
 
+-- name: LockDueTimers :many
+SELECT timer_id, run_id, node_id, iteration_key, kind, fire_at
+  FROM wf.timers
+ WHERE tenant_id = @tenant_id
+   AND fired_at IS NULL
+   AND fire_at <= clock_timestamp()
+ ORDER BY fire_at, timer_id
+ LIMIT @batch
+ FOR UPDATE SKIP LOCKED;
+
+-- name: MarkTimerFired :execrows
+UPDATE wf.timers
+   SET fired_at = clock_timestamp()
+ WHERE tenant_id = @tenant_id
+   AND timer_id = @timer_id
+   AND fired_at IS NULL;
+
 -- name: PublishOutbox :exec
 INSERT INTO wf.outbox (
   outbox_id, tenant_id, topic, payload, created_at

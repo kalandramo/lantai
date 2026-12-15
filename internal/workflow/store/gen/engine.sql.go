@@ -258,6 +258,58 @@ func (q *Queries) LastRunEventHash(ctx context.Context, arg LastRunEventHashPara
 	return hash, err
 }
 
+const lockDueTimers = `-- name: LockDueTimers :many
+SELECT timer_id, run_id, node_id, iteration_key, kind, fire_at
+  FROM wf.timers
+ WHERE tenant_id = $1
+   AND fired_at IS NULL
+   AND fire_at <= clock_timestamp()
+ ORDER BY fire_at, timer_id
+ LIMIT $2
+ FOR UPDATE SKIP LOCKED
+`
+
+type LockDueTimersParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	Batch    int32       `json:"batch"`
+}
+
+type LockDueTimersRow struct {
+	TimerID      pgtype.UUID        `json:"timer_id"`
+	RunID        pgtype.UUID        `json:"run_id"`
+	NodeID       string             `json:"node_id"`
+	IterationKey string             `json:"iteration_key"`
+	Kind         string             `json:"kind"`
+	FireAt       pgtype.Timestamptz `json:"fire_at"`
+}
+
+func (q *Queries) LockDueTimers(ctx context.Context, arg LockDueTimersParams) ([]LockDueTimersRow, error) {
+	rows, err := q.db.Query(ctx, lockDueTimers, arg.TenantID, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockDueTimersRow
+	for rows.Next() {
+		var i LockDueTimersRow
+		if err := rows.Scan(
+			&i.TimerID,
+			&i.RunID,
+			&i.NodeID,
+			&i.IterationKey,
+			&i.Kind,
+			&i.FireAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockPendingOutbox = `-- name: LockPendingOutbox :many
 SELECT outbox_id, topic, payload
   FROM wf.outbox
@@ -314,6 +366,27 @@ type MarkOutboxPublishedParams struct {
 
 func (q *Queries) MarkOutboxPublished(ctx context.Context, arg MarkOutboxPublishedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markOutboxPublished, arg.TenantID, arg.OutboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markTimerFired = `-- name: MarkTimerFired :execrows
+UPDATE wf.timers
+   SET fired_at = clock_timestamp()
+ WHERE tenant_id = $1
+   AND timer_id = $2
+   AND fired_at IS NULL
+`
+
+type MarkTimerFiredParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	TimerID  pgtype.UUID `json:"timer_id"`
+}
+
+func (q *Queries) MarkTimerFired(ctx context.Context, arg MarkTimerFiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markTimerFired, arg.TenantID, arg.TimerID)
 	if err != nil {
 		return 0, err
 	}
