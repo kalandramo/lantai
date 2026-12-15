@@ -258,6 +258,68 @@ func (q *Queries) LastRunEventHash(ctx context.Context, arg LastRunEventHashPara
 	return hash, err
 }
 
+const lockPendingOutbox = `-- name: LockPendingOutbox :many
+SELECT outbox_id, topic, payload
+  FROM wf.outbox
+ WHERE tenant_id = $1
+   AND published_at IS NULL
+ ORDER BY created_at, outbox_id
+ LIMIT $2
+ FOR UPDATE SKIP LOCKED
+`
+
+type LockPendingOutboxParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	Batch    int32       `json:"batch"`
+}
+
+type LockPendingOutboxRow struct {
+	OutboxID pgtype.UUID `json:"outbox_id"`
+	Topic    string      `json:"topic"`
+	Payload  []byte      `json:"payload"`
+}
+
+func (q *Queries) LockPendingOutbox(ctx context.Context, arg LockPendingOutboxParams) ([]LockPendingOutboxRow, error) {
+	rows, err := q.db.Query(ctx, lockPendingOutbox, arg.TenantID, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockPendingOutboxRow
+	for rows.Next() {
+		var i LockPendingOutboxRow
+		if err := rows.Scan(&i.OutboxID, &i.Topic, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markOutboxPublished = `-- name: MarkOutboxPublished :execrows
+UPDATE wf.outbox
+   SET published_at = clock_timestamp()
+ WHERE tenant_id = $1
+   AND outbox_id = $2
+   AND published_at IS NULL
+`
+
+type MarkOutboxPublishedParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	OutboxID pgtype.UUID `json:"outbox_id"`
+}
+
+func (q *Queries) MarkOutboxPublished(ctx context.Context, arg MarkOutboxPublishedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markOutboxPublished, arg.TenantID, arg.OutboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const publishOutbox = `-- name: PublishOutbox :exec
 INSERT INTO wf.outbox (
   outbox_id, tenant_id, topic, payload, created_at

@@ -21,7 +21,7 @@
 | P0-CR-04 | L3 | A1 插件生命周期方法与 C7 三个 RPC 不一致。拟保留三 RPC 为当前线协议，其余生命周期由宿主内部编排；若需要新增 RPC，单独定协议版本。 | 本阶段不实现插件宿主，确认后更新对应章节；不预留 proto 字段。 |
 | P0-CR-05 | L3 | C5 wait.until 写时间表达式，CR-15 和实现注释提到 CEL 复评。拟维持 CR-15 的显式不支持，本阶段不扩展 until，待 B3 明确时间/条件二者之一及唤醒来源后实现。 | 不改变现有行为，仅登记决策依赖。 |
 | P0-CR-06 | L2 | A1 §7.5 要求持久状态恢复/事件回放；B2 C10 的事件目录与解释器 `EventKind`、`eventPayload` 字段不一致。拟以被批准的一份目录为唯一 canonical contract，统一解释器事件、持久化 payload、Schema 和回放测试；未裁决前不实现回放。 | 可能影响已写入的 `wf.run_events`。需定义 schema/version 兼容与历史数据重放规则后再迁移。 |
-| P0-CR-07 | L2 | A1 要求 timer/outbox 调度恢复，而 AGENTS.md/C15 F8 只豁免 `ClaimTasks` 跨租户读取。采用逐租户调度 API：领取函数只从 `ExecContext` 取 tenant_id，查询带租户条件并受 RLS 保护，不扩大白名单；平台仍需定义可靠地产生逐租户 scheduler context 的机制。 | 不改现有表或白名单；先由平台架构明确租户任务分配与公平调度机制，再实现 timer/outbox 领取与恢复。 |
+| P0-CR-07 | L2 | A1 要求 timer/outbox 调度恢复，而 AGENTS.md/C15 F8 只豁免 `ClaimTasks` 跨租户读取。采用逐租户调度 API：查询从 `ExecContext` 取 tenant_id，并受 RLS 保护，不扩大白名单。已实现 outbox 的租户内领取/投递原语；平台仍需定义可靠、公平地产生逐租户 scheduler context 的机制。 | 当前无表或白名单变更；timer 消费和平台级租户任务分配仍待实现。 |
 
 CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_events 使用 CR-20，aud.audit_events 按 C10 单独定义。二者属于不同数据流。
 
@@ -42,7 +42,11 @@ CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_e
 - `make test` 与 `gate-all.sh --race`：全仓 race 测试、build、vet、lint 通过；`structure-check`、`dep-check`、`tenant-isolation-check`、`capability-lint` 通过。Capability lint 仍仅提示既有 `contract.revert_status.v2` 无补偿警告。
 - 本轮首次重跑 PG 集成测试时使用的本地 DSN 密码不匹配，测试未启动；改用测试容器配置的凭据后，在 `lantai_b3_finalcheck` 上重新运行 `make test-integration` 并通过。
 
-本次已证明持久化命令写入和事务回滚，但还没有实现 timer 到期扫描、signal 匹配/消费入口、outbox 发布器及其租约恢复，也没有从事件日志重建解释器状态的回放入口。因此不能据此宣称 B3 调度闭环完成。
+outbox 改动后再次执行：`make test-integration`（PG16）通过；`gate-all.sh --race` 中 build、vet、test、race、lint 通过；`make structure-check dep-check tenant-isolation-check capability-lint` 通过。Capability lint 保留既有 `contract.revert_status.v2` 无补偿警告。
+
+本轮新增逐租户 outbox 发布原语：数据库行锁分配并发批次，外部发送使用稳定 `outbox_id`，只有发送成功才在同一事务标记已发布；事务回滚后消息可重试，重复发送由稳定 ID 支持下游去重。PG16 集成测试覆盖发送中途失败后的整体回滚、重试、租户隔离、稳定 ID 和并发 worker 跳过已锁行。此实现按契约提供至少一次，不添加租约列；批次上限 100，发送调用受 `ExecContext.Deadline` 限制。发送期间事务持有行锁，后续需通过负载数据确认可接受性。平台级租户轮询/公平性尚未解决。
+
+本次已证明持久化命令写入和事务回滚，并实现 outbox 的租户内至少一次发布与失败重试。但还没有实现 timer 到期扫描、signal 匹配/消费入口、平台级租户调度，也没有从事件日志重建解释器状态的回放入口。因此不能据此宣称 B3 调度闭环完成。
 
 ## 后续门槛
 
@@ -54,11 +58,11 @@ P0-CR-06 的具体差异：A1 §7.5 要求从持久状态/事件恢复工作流�
 |---|---|---|
 | FR-WF-02 DSL 发布静态校验 | `internal/workflow/dsl/check_test.go`、`internal/workflow/engine/compile_test.go` | 已有实现与样例测试；尚未对照完整 D4 校验用例集 |
 | FR-WF-03 纯函数解释器 | internal/workflow/interpreter 无 IO；TestReplayIsByteDeterministic 与 FuzzReplayIsByteDeterministic | fuzz 针对 demo flow 的合法事件路径，检查分支、时间变化、重放输出一致和输入不变（本次 3 秒运行 312,442 次）。这不是任意事件序列的全状态机属性证明；生产持久事件的解码/回放仍因 P0-CR-06 未完成 |
-| FR-WF-04 状态与后续任务/定时器/outbox 同事务 | `ApplyTransition`、`ApplyTaskTransition`；PG16 回滚、断连与竞争集成测试 | 应用命令原子性已证；完整 worker 执行循环及事务内重算未证 |
+| FR-WF-04 状态与后续任务/定时器/outbox 同事务 | `ApplyTransition`、`ApplyTaskTransition`；PG16 回滚、断连与竞争集成测试 | 应用命令原子性已证；outbox 后续发布具备事务锁和至少一次重试；完整 worker 执行循环及事务内重算未证 |
 | FR-WF-05 任务租约、心跳、过期接管 | `task_lease.go`；PG16 竞争、续租 fencing、过期重领测试 | 已证 |
-| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | 表结构与 Interpreter 命令存在；新增 ReceiveSignal 对具体 Run 进行租户内、幂等写入；缺 timer 到期调度、signal 匹配与消费、重启后的事件恢复 | 未完成，只有信号接收持久化子能力 |
+| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | 表结构与 Interpreter 命令存在；ReceiveSignal 租户内幂等写入；outbox 逐租户发布可从失败事务重试；缺 timer 到期调度、signal 匹配与消费、重启后的事件恢复 | 未完成 |
 | P0.5 / NFR-PERF-02 崩溃注入、100k Run、调度 P95 | 当前无 workflow benchmark/load harness；已有断连事务测试，不等同进程崩溃与规模测量 | 未完成 |
 
 因此本阶段完成的是事务与任务租约纵向切片。B3 的完整验收还需要补齐 wait/signal/timer/outbox 执行循环、故障接管、规模测试，以及 D3/D4/D5 对应的可执行方案和数据；不能将单次 `make test-integration` 通过外推为这些项目已通过。
 
-B3 下一阶段应先解决 P0-CR-06（事件目录和回放契约）与 P0-CR-07（调度租户隔离边界），再实现 timer 到期领取与 firing 事务、signal 幂等接收和匹配、outbox 至少一次发布与确认/租约恢复，并用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。
+B3 下一阶段应先解决 P0-CR-06（事件目录和回放契约）与 P0-CR-07（平台级租户调度机制），再实现 timer 到期领取与 firing 事务、signal 匹配/消费、回放入口及平台公平调度闭环；outbox 租户内至少一次发布原语已有实现。随后用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。

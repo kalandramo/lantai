@@ -74,6 +74,22 @@ INSERT INTO wf.outbox (
 )
 ON CONFLICT (outbox_id) DO NOTHING;
 
+-- name: LockPendingOutbox :many
+SELECT outbox_id, topic, payload
+  FROM wf.outbox
+ WHERE tenant_id = @tenant_id
+   AND published_at IS NULL
+ ORDER BY created_at, outbox_id
+ LIMIT @batch
+ FOR UPDATE SKIP LOCKED;
+
+-- name: MarkOutboxPublished :execrows
+UPDATE wf.outbox
+   SET published_at = clock_timestamp()
+ WHERE tenant_id = @tenant_id
+   AND outbox_id = @outbox_id
+   AND published_at IS NULL;
+
 -- name: CreateHumanTask :exec
 INSERT INTO wf.human_tasks (
   human_task_id, tenant_id, run_id, node_id, assignee, form_ref, status, due_at, created_at
