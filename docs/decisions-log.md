@@ -39,3 +39,4 @@
 | 2026-12-07 | CR-22 | PublishOutbox.Key 并入 payload 信封 {"key","data"}，因 wf.outbox 无 key 列 | kalandramo | C4 §2.5, engine/apply.go | 
 | 2026-12-07 | CR-23 | wf.runs.version 作乐观锁，Apply 带 expectedVersion；冲突返回 ErrConcurrentUpdate，调用方重读并重放整条事件，Apply 的时间戳参数 at 取自事件 OccurredAt，引擎不读系统时钟 | kalandramo | C4 §2.5, engine/apply.go | 
 | 2026-12-07 | CR-24 | InvokeCapability 在同一事务三写：capability_invocations（幂等占位）、tasks（派发）、outbox（可观测） | kalandramo | C15 F3, engine/apply.go |
+| 2026-12-15 | CR-01 优先级裁决 | human_task 超时不得自动 approve；按 A1 §7.7、C15 F10、AGENTS.md 移除 compiler/interpreter 中的 approve 路径。已发布流程兼容及 escalate/manual 运行语义仍待裁决 | 规则层级（A1 > C15 > ADR > 具体契约） | A1 §7.7, C15 F10, AGENTS.md, P0-CR-01 |

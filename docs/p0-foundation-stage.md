@@ -15,13 +15,15 @@
 
 | 编号 | 级别 | 冲突与拟议处理 | 影响与回退 |
 |---|---|---|---|
-| P0-CR-01 | L3 | CR-16/编译器允许超时 approve/fail，而 AGENTS F10、C15 和 C5 字段表只允许 escalate/reject/manual。拟删除超时自动批准；reject 输出拒绝，manual 保留人工待办并通知人工接管，escalate 转交指定升级人且不得自动批准。无配置时报校验错误。 | 修改 Schema/DSL/解释器及测试；已发布 Flow 不原地改写，旧运行需版本迁移方案后才启用。确认前不修改该行为。 |
+| P0-CR-01 | L3 | CR-16 记录的 approve/reject/fail 与 A1 §7.7、C15 F10、C5 enum（escalate/reject/manual）不一致。按上位规则已删除 approve 路径；仍需裁决 escalate/manual 的运行语义，以及已发布 FlowVersion 的兼容策略。候选语义：reject 产生拒绝结果；manual 保留待办并通知人工接管；escalate 转交指定升级人，均不得自动批准。 | 已禁用 approve；escalate/manual 暂不能通过 engine Compile。需确定语义及旧运行兼容方案后再实现；不原地改写已发布 FlowVersion。 |
 | P0-CR-02 | L2 | C4/C6 缺少 CR-24 已实现的 pending 占位状态。拟明确 pending 由引擎事务创建，Broker 原子领取为 in_flight；仅成功结果可复用，outcome_unknown 不自动重试。 | 明确状态所有权，不在本阶段假造完整 Broker；兼容新增状态，回退须停派发后处理 pending。 |
 | P0-CR-03 | L2 | C15 指定 internal/bootstrap 为 bald owned 生成物，同时声称只有 platform 可 import appkit。拟允许生成器维护的 bootstrap 和纯装配 cmd import bald 装配 API，业务域仍禁止。业务 Provider 适配器一律放 platform。 | 不改变业务域依赖方向；若生成器支持不泄露 appkit 的入口，则优先无需例外的布局。 |
 | P0-CR-04 | L3 | A1 插件生命周期方法与 C7 三个 RPC 不一致。拟保留三 RPC 为当前线协议，其余生命周期由宿主内部编排；若需要新增 RPC，单独定协议版本。 | 本阶段不实现插件宿主，确认后更新对应章节；不预留 proto 字段。 |
 | P0-CR-05 | L3 | C5 wait.until 写时间表达式，CR-15 和实现注释提到 CEL 复评。拟维持 CR-15 的显式不支持，本阶段不扩展 until，待 B3 明确时间/条件二者之一及唤醒来源后实现。 | 不改变现有行为，仅登记决策依赖。 |
 | P0-CR-06 | L2 | A1 §7.5 要求持久状态恢复/事件回放；B2 C10 的事件目录与解释器 `EventKind`、`eventPayload` 字段不一致。拟以被批准的一份目录为唯一 canonical contract，统一解释器事件、持久化 payload、Schema 和回放测试；未裁决前不实现回放。 | 可能影响已写入的 `wf.run_events`。需定义 schema/version 兼容与历史数据重放规则后再迁移。 |
 | P0-CR-07 | L2 | A1 要求 timer/outbox 调度恢复，而 AGENTS.md/C15 F8 只豁免 `ClaimTasks` 跨租户读取。采用逐租户调度 API：查询从 `ExecContext` 取 tenant_id，并受 RLS 保护，不扩大白名单。已实现 outbox 的租户内领取/投递原语；平台仍需定义可靠、公平地产生逐租户 scheduler context 的机制。 | 当前无表或白名单变更；timer 消费和平台级租户任务分配仍待实现。 |
+
+CR-01 中 `approve` 的优先级冲突按 A1 §7.7、C15 F10 和仓库 AGENTS.md 的上位约束裁决：超时动作不得自动批准，现已从 compiler/interpreter 路径移除。CR-16 的旧实现记录不再授权 `approve`。`escalate`/`manual` 当前虽通过 DSL 静态枚举，但 engine Compile 会显式报未知 action；这是待裁决语义的编译期限制，必须在发布前统一 DSL 检查与编译行为。已发布流程的兼容策略也仍待裁决。
 
 CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_events 使用 CR-20，aud.audit_events 按 C10 单独定义。二者属于不同数据流。
 

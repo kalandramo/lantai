@@ -47,9 +47,8 @@ type Case struct {
 type TimeoutAction string
 
 const (
-	TimeoutFail    TimeoutAction = "fail"    // 节点失败，走 on_failure / 运行失败
-	TimeoutApprove TimeoutAction = "approve" // 视为通过，result={"approved":true,"by":"timeout"}
-	TimeoutReject  TimeoutAction = "reject"  // 视为拒绝，result={"approved":false,"by":"timeout"}
+	TimeoutFail   TimeoutAction = "fail"   // 节点失败，走 on_failure / 运行失败
+	TimeoutReject TimeoutAction = "reject" // 视为拒绝，result={"approved":false,"by":"timeout"}
 )
 
 // Node 是规范化后的节点。所有表达式在此仍是字符串，由 Evaluator 求值。

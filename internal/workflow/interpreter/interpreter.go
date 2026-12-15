@@ -354,9 +354,8 @@ func (it *Interpreter) onSLADue(ns *State, n Node, ev Event, f *Flow, b *builder
 	clearPending(ns)
 
 	switch n.TimeoutAction {
-	case TimeoutApprove, TimeoutReject:
-		approved := n.TimeoutAction == TimeoutApprove
-		result := jsonOf(map[string]any{"approved": approved, "by": "timeout"})
+	case TimeoutReject:
+		result := jsonOf(map[string]any{"approved": false, "by": "timeout"})
 		setOutput(ns, n.ID, result)
 		b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "succeeded", FinishedAt: ev.OccurredAt, Output: result})
 		return it.routeHumanResult(ns, f, n, attempt, ev, b)

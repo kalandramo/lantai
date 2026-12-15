@@ -39,6 +39,25 @@ func approvalState() State {
 		FlowName: "leave", FlowVersion: 1, Status: StatusPending}
 }
 
+type approvalOutputEvaluator struct{}
+
+func (approvalOutputEvaluator) EvalBool(expr string, scope Scope) (bool, error) {
+	var output struct {
+		Approved bool `json:"approved"`
+	}
+	if err := json.Unmarshal(scope.Nodes["approve"], &output); err != nil {
+		return false, err
+	}
+	switch expr {
+	case "nodes.approve.approved":
+		return output.Approved, nil
+	case "!nodes.approve.approved":
+		return !output.Approved, nil
+	default:
+		return false, errors.New("unexpected expression: " + expr)
+	}
+}
+
 func TestHumanTaskCreatesTaskAndDueTimer(t *testing.T) {
 	f := approvalFlow(t, false, TimeoutFail)
 	it := New(stubEval{})
@@ -157,9 +176,9 @@ func TestHumanTaskEscalatesThenTimesOut(t *testing.T) {
 	}
 }
 
-func TestHumanTaskTimeoutApprove(t *testing.T) {
-	f := approvalFlow(t, false, TimeoutApprove)
-	it := New(stubEval{truthy: map[string]bool{"nodes.approve.approved": true}})
+func TestHumanTaskTimeoutReject(t *testing.T) {
+	f := approvalFlow(t, false, TimeoutReject)
+	it := New(approvalOutputEvaluator{})
 	waiting, _ := it.Next(approvalState(), started(1, t0, `{}`), f)
 	tr, err := it.Next(waiting.State, Event{
 		Seq: 2, Kind: EvTimerFired, OccurredAt: t0.Add(time.Hour),
@@ -168,13 +187,13 @@ func TestHumanTaskTimeoutApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.State.Status != StatusSucceeded || tr.State.NodeID != "done" {
-		t.Fatalf("action=approve 超时应视为通过: %+v", tr.State)
+	if tr.State.Status != StatusFailed || tr.State.NodeID != "rejected" {
+		t.Fatalf("action=reject 超时应走拒绝分支: %+v", tr.State)
 	}
 	var out map[string]any
 	_ = json.Unmarshal(tr.State.Outputs["approve"], &out)
-	if out["approved"] != true || out["by"] != "timeout" {
-		t.Fatalf("超时通过的输出错误: %s", tr.State.Outputs["approve"])
+	if out["approved"] != false || out["by"] != "timeout" {
+		t.Fatalf("超时拒绝的输出错误: %s", tr.State.Outputs["approve"])
 	}
 }
 
@@ -336,8 +355,8 @@ func TestNewFlowValidatesHumanTaskAndWait(t *testing.T) {
 }
 
 func TestHumanTaskReplayDeterministic(t *testing.T) {
-	f := approvalFlow(t, true, TimeoutApprove)
-	it := New(stubEval{truthy: map[string]bool{"nodes.approve.approved": true}})
+	f := approvalFlow(t, true, TimeoutReject)
+	it := New(approvalOutputEvaluator{})
 	evs := []Event{
 		started(1, t0, `{}`),
 		{Seq: 2, Kind: EvTimerFired, OccurredAt: t0.Add(time.Hour), NodeID: "approve", TimerID: "run-1:approve:sla_escalate:1"},
@@ -355,7 +374,7 @@ func TestHumanTaskReplayDeterministic(t *testing.T) {
 	if string(j1) != string(j2) || string(m1) != string(m2) {
 		t.Fatal("human_task 重放不一致")
 	}
-	if s1.Status != StatusSucceeded {
-		t.Fatalf("升级后超时 approve 应成功结束: %+v", s1)
+	if s1.Status != StatusFailed {
+		t.Fatalf("升级后超时 reject 应拒绝结束: %+v", s1)
 	}
 }
