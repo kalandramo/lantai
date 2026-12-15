@@ -54,6 +54,12 @@ outbox 改动后再次执行：`make test-integration`（PG16）通过；`gate-a
 
 P0-CR-06 的具体差异：A1 §7.5 要求从持久状态/事件恢复工作流；B2 C10 定义的事件名与 payload 字段和当前解释器事件不同，且当前部分 `eventPayload` 会丢弃 `node_id`、`attempt`。统一事件目录和 schema 之前，无法可靠实现事件回放。P0-CR-07 则明确了全局调度查询与当前 tenant-isolation 白名单的冲突。两项均按 AGENTS.md 的 A5 流程待裁决。
 
+### A5 裁决依据与实现影响
+
+CR-06 的代码/文档差异已核对到具体字段：C10 使用 `run.created`，解释器使用 `run.started`；C10 要求节点事件含 `node_id`、`iteration_key`、`attempt`，当前 `node.succeeded` 只持久化输出、`node.failed` 只持久化错误；C10 的 `timer.fired` 记录 `kind`，当前只记录 `timer_id`；C10 的 signal payload 使用 `name`，当前使用 `signal_name` 并额外写入 `signal_id`、`payload`。解释器另有 `run.cancelled`、`task.completed`，C10 当前目录没有对应映射。仓库目前也没有 `schemas/events/` 下的事件 Schema 文件。推荐由 C10 作持久事件契约，补齐 Schema，并在 interpreter 与持久化边界做显式映射；旧事件必须保留原字节与原语义，先盘点已写数据，再确定按版本读取或一次性兼容规则，不能直接重写哈希链。
+
+CR-07 已有的底层依据是 `cp.tenants` 有 `active/suspended/deleted` 状态，且平台管理员可读全表；A1 要求按租户加权轮转，AGENTS/C15 只允许 `ClaimTasks` 执行跨租户工作表领取。推荐平台层只从租户注册表取得候选 tenant ID，再为每个 tenant 构造 `ExecContext`，timer/outbox/signal/workflow 查询始终按 tenant_id 并受 RLS 保护。多副本之间如何共享公平轮转位置、租户权重由何处配置，仍需随裁决明确；不得借此给 `wf.*` 增加新的跨租户扫描。
+
 ### B3 SRS 对照
 
 | B1 SRS / A1 P0 项 | 当前证据 | 状态 |
