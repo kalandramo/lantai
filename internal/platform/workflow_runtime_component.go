@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/kalandramo/bald/pkg/appkit"
+	"github.com/kalandramo/bald/api"
 	"github.com/kalandramo/lantai/internal/capability/broker"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -39,7 +39,7 @@ type WorkflowRuntimeConfig struct {
 // NewWorkflowRuntimeComponent creates the bald lifecycle owner for PostgreSQL,
 // JetStream, and the timer/signal/outbox worker. Empty connection settings are
 // loaded from LANTAI_DB_DSN and LANTAI_NATS_URL at Start time.
-func NewWorkflowRuntimeComponent(cfg WorkflowRuntimeConfig) appkit.Component {
+func NewWorkflowRuntimeComponent(cfg WorkflowRuntimeConfig) api.Component {
 	if cfg.PolicyVersion == "" {
 		cfg.PolicyVersion = defaultWorkerPolicyVersion
 	}
@@ -55,7 +55,7 @@ type workflowRuntimeComponent struct {
 	mu      sync.Mutex
 	pool    *pgxpool.Pool
 	nats    *nats.Conn
-	worker  appkit.Component
+	worker  api.Component
 	started bool
 }
 

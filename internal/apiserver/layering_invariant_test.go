@@ -27,7 +27,7 @@ func TestBizLayerImportsAreBusinessOnly(t *testing.T) {
 		t.Skip("no biz layer yet (gen domain seeds it)")
 	}
 	forbidden := []string{
-		"pkg/appkit",         // 装配层 appkit（含 mech/std 子包）
+		"internal/appkit",    // 装配引擎（ADR-0009：pkg/appkit 已迁入 internal）
 		"internal/bootstrap", // 装配层 bootstrap
 		"registry",           // 注册表包
 		"contrib",            // 第三方后端 contract 包

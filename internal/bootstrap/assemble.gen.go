@@ -10,35 +10,37 @@ import (
 	"context"
 	"google.golang.org/grpc"
 
+	"github.com/kalandramo/bald/api"
+	"github.com/kalandramo/bald/app"
 	"github.com/kalandramo/bald/health"
-	"github.com/kalandramo/bald/pkg/appkit"
-	"github.com/kalandramo/bald/pkg/appkit/std"
 )
 
 // Options 返回指定角色的装配声明（每个角色一个 cmd，main 路径上唯一
-// MustServe 的实参）。
-func Options(role string) []appkit.Option {
-	opts := []appkit.Option{
+// MustRun 的实参）。
+func Options(role Role) []app.Option {
+	opts := []app.Option{
 		// 框架自有后端的段驱动 Provider 集合：server.http/grpc 服务器构造
 		// （按下方能力声明）、audit 的 log 后端与 logger（契约段驱动）。
-		std.Standard(),
+		app.Standard(),
 		// 配置文件由 AppSpec.bootstrap 派生（显式路径缺失启动即报错）。
 		// 多角色：每个角色一份契约（configs/<app>-<role>.yaml）。
-		appkit.ConfigFile(configFileForRole(role)),
-		appkit.WatchConfigFile(true),
+		app.ConfigFile(configFileForRole(string(role))),
+		app.WatchConfigFile(true),
 		// Gate3（运行期契约门）：未知契约键启动即报——配置键笔误（含 env/flag
 		// 来源）在启动期失败，不在运行期静默回退到默认值。
-		appkit.StrictContract(),
+		app.StrictContract(),
 	}
 	// 角色进计划与计划缓存键：doctor 的报告与基线对比按角色分核。
-	opts = append(opts, appkit.WithRole(role))
+	opts = append(opts, app.WithRole(string(role)))
 	// 角色分支：传输面与域清单都按角色选择——这是「一份 AppSpec 两个进程」
 	// 的全部差异点（域清单见 domains.gen.go 的 domainOptionsForRole）。
 	switch role {
-	case "workflow-engine":
-		opts = append(opts, appkit.WithGRPC(registerGRPCService))
-		opts = append(opts, appkit.WithHealth(healthChecker))
-		opts = append(opts, domainOptionsForRole(role)...)
+	case RoleWorkflowEngine:
+		opts = append(opts, app.WithGRPC(registerGRPCService))
+		opts = append(opts, app.WithHealth(healthChecker))
+		// 域清单仍按字符串选（domains.gen.go 与 gen domain 共写，签名未动）：
+		// 这里只做一次显式转换，不把 Role 类型漏进去。
+		opts = append(opts, domainOptionsForRole(string(role))...)
 	default:
 		// 未知角色返回 nil：MustServe 以空装配失败。角色名写错必须是启动期
 		// 错误，不能静默退化成首角色的装配。
@@ -46,12 +48,12 @@ func Options(role string) []appkit.Option {
 	}
 	// 计划缓存：启动期把计划按 (role, input) 记为基线，doctor 据此报告装配
 	// 变更（本地文件，非执行依据；读写失败只告警）。
-	opts = append(opts, appkit.WithPlanCache(".bald/plan-cache.json"))
+	opts = append(opts, api.WithPlanCache(".bald/plan-cache.json"))
 	// 自定义接线扩展：生成器不认识的声明（第三方 Provider、Registrar、
 	// 拦截器链、探针数据源、Opaque 预算等）经 customOptions 追加。追加在
 	// 末尾 = 同名单值字段末者胜（可覆盖上面的面/健康/拦截器默认值）；
 	// custom.go 由 gen app 生成一次、此后归用户维护。
-	opts = append(opts, customOptions(role)...)
+	opts = append(opts, customOptions(string(role))...)
 	return opts
 }
 

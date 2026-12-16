@@ -84,20 +84,20 @@
 ### ADR-11　以 bald 作为服务装配底座
 
 - **背景**：B1 §0.3 Q1 建议采用，已确认。
-- **决议**：各服务进程通过 `appspec.json` 与 bald 的 `MustServe`、contract Provider 装配；只用其装配、错误模型、多租户存储契约、审计契约、中间件链、健康检查。**不用** bald 的 `workflow`（argo）包。
-- **依赖对象与版本**（2026-12-05 核对 `go.mod` 修正）：bald 是多模块仓库，各子模块独立打 tag。lantai 依赖的是子模块 `github.com/kalandramo/bald/pkg`，固定到 `v0.18.0`，不是框架根模块的 `v0.63.0`，也不是 cli 的 `v0.21.x`——这三条是互不相同的版本线。升级策略盯 `bald/pkg` 这条线：根模块或 cli 发新版不代表 pkg 变了，反之亦然。C15 §1 与 `go.mod` 中的注释同步为「`bald/pkg` 固定到明确 tag，不跟踪 main」。
-- **import 面约束**：仓内只有两个包可以 import bald 子包——`internal/platform`（只 `pkg/appkit` 等装配相关）与 `internal/execctx`（只 `pkg/contextx`，见 ADR-12）。其余任何包 import 任何 bald 子包，CI dep-check 阻断。
-- **代价**：引入对 `bald/pkg` 版本的耦合；bald 多处标注 reference-only，需 P0.0 验证（风险 R11）。
-- **护栏**：C15 §8、F8、C4 §3；`execctx` 只 import `bald/pkg/contextx`（C15 §8）；新增测试 `TestRegisterTenantCalledAtBootstrap` 与 `TestControlPlaneDTOTenantFieldInjected`。依赖的 bald 子模块为 `bald/pkg v0.18.0`。
+- **决议**：各服务进程通过 `appspec.json` 与 bald 的 `app.MustRun`、contract Provider 装配；只用其装配、错误模型、多租户存储契约、审计契约、中间件链、健康检查。**不用** bald 的 `workflow`（argo）包。
+- **依赖对象与版本**：2026-12-16 起，bald `v0.82.2` 根模块承担 app、api、contextx、mech、middleware、health、log、store 等包；AppSpec 生成器固定 CLI `v0.27.0`。bconf 仍是独立模块，固定到 `v0.36.0`。旧的 bald 子模块包路径已并入根模块，go.mod 不得同时保留这些重叠子模块版本，以免触发 ambiguous import。
+- **import 面约束**：业务代码只有 `internal/platform` 可以 import bald 运行时契约（当前只用 `bald/api`），`internal/execctx` 只允许 `bald/contextx`；生成器拥有的 `internal/bootstrap` 按 P0-CR-09 可按需 import bald 包。其余业务包导入 bald 由 dep-check 阻断。
+- **代价**：引入对 bald 根模块及 CLI 配套版本的耦合；bald 的 workflow/argo 仍不纳入 Lantai。
+- **护栏**：C15 §8、F8、C4 §3；`execctx` 只 import `bald/contextx`（C15 §8）；控制面租户注入行为需由 `TestRegisterTenantCalledAtBootstrap` 与 `TestControlPlaneDTOTenantFieldInjected` 验证。
 - **状态**：已接受（Q1 已确认，版本对象经 `go.mod` 核对订正）。
 
-### ADR-12　数据访问分两条路径，共用同一租户闸门（v2，经 bald v0.63.0 源码核对）
+### ADR-12　数据访问分两条路径，共用同一租户闸门（v2，已迁移到 bald 根模块）
 
-- **背景**：B1 §0.3 Q2 建议采用，已批准。为验证可行性，直接核对了 bald v0.63.0 的 `pkg/store`、`pkg/contextx` 源码（而非只读文档），确认其租户隔离机制可以直接复用，不需要我们另写一套。
+- **背景**：B1 §0.3 Q2 建议采用，已批准。原始语义依据来自 bald v0.63.0 的 `pkg/store`、`pkg/contextx`。ADR-11 的 2026-12-16 迁移将对应公开包并入 bald 根模块，路径改为 `store`、`contextx`；本次只升级路径与依赖，不改变数据访问分层。
 - **决议**：
-  1. 控制面 `cp.*` 表经 bald `pkg/store.Store[T]` + `contrib/store-gorm` 访问。租户隔离由 bald 的 `shouldIsolate(ctx)` 闸门自动完成：已注册租户维度但 `ctx` 取不到值时返回 `ErrMissingTenant`（fail-closed，不是静默放行），与本文档 F8 的语义一致，不重复实现。
+  1. 控制面 `cp.*` 表经 bald `store.Store[T]` + `contrib/store-gorm` 访问。租户隔离由 bald 的 `shouldIsolate(ctx)` 闸门自动完成：已注册租户维度但 `ctx` 取不到值时返回 `ErrMissingTenant`（fail-closed，不是静默放行），与本文档 F8 的语义一致，不重复实现。
   2. `cp.capabilities`（内置能力，无 `tenant_id` 列）用 `store.WithPlatformLevel[Capability]()` 声明为平台级实体，跳过租户过滤；`cp.tenant_capabilities`（租户自有能力）走正常 `Store[TenantCapability]`，不加任何 option。两张表已在 C4 §2、迁移 `0002_cp_core` 落地（见「cp.capabilities 拆分」决策记录）。
-  3. 工作流热路径（`wf.*`：任务领取、租约、事件追加）继续绕开 bald `pkg/store`，直接用 `pgx`+`sqlc`。例外原因明确限定为三点，不是"更快"这种笼统理由：分区表 DDL 形状（`run_events` 主键含分区键）、`FOR UPDATE SKIP LOCKED` 领取语义、按事务 `SET LOCAL lantai.tenant_id` 驱动 RLS——这三者都不在 `Queryable[T]`/`DBProvider[T]` 的契约范围内。
+  3. 工作流热路径（`wf.*`：任务领取、租约、事件追加）继续绕开 bald `store`，直接用 `pgx`+`sqlc`。例外原因明确限定为三点，不是"更快"这种笼统理由：分区表 DDL 形状（`run_events` 主键含分区键）、`FOR UPDATE SKIP LOCKED` 领取语义、按事务 `SET LOCAL lantai.tenant_id` 驱动 RLS——这三者都不在 `Queryable[T]`/`DBProvider[T]` 的契约范围内。
 - **两个必须遵守的操作细节（源码核对时发现，不这样做会导致隔离静默失效）**：
   1. **`store.RegisterTenant("tenant_id", store.DefaultTenantFunc)` 必须在服务启动阶段调用一次**，放在 `internal/platform` 的装配序列里，不是每次请求调用一次。bald 故意不在 `init()` 里隐式注册（避免对非多租户业务静默注入隔离条件），这意味着**漏掉这一行调用，`shouldIsolate` 会判定为"非多租户应用"，`cp.workspaces` 等表对所有租户可见，且不报任何错误**。`internal/platform` 的启动自检测试必须包含"调用过 `RegisterTenant`"这一项，不能只测"编译通过"。
   2. **`internal/controlplane` 下所有对应 `cp.*` 表的 Go 结构体，字段必须能被 bald 的反射注入命中**：字段名 `TenantID`（转 snake_case 后等于 `tenant_id`），或显式打 `gorm:"column:tenant_id"` / `json:"tenant_id"` 标签三选一。bald 的 `injectWriteTenant` 找不到匹配字段时**跳过写入，不报错**——这是比报错更危险的失败模式：代码能编译、能跑、测试可能也通过（如果测试本身没检查租户字段被正确覆写），但 `Create`/`Update` 实际没有被强制写入正确租户，相当于把"防止跨租户写入"这道防线悄悄拆掉。B3 交付控制面代码时，每个 DTO 必须有一条测试断言："用租户 A 的 context 调用 Create，落库后读出来的 `tenant_id` 字段确实是 A，不是调用方传入的其他值"。

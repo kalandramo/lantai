@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kalandramo/bald/pkg/appkit"
+	"github.com/kalandramo/bald/api"
 
 	"github.com/kalandramo/lantai/internal/capability/broker"
 	"github.com/kalandramo/lantai/internal/execctx"
@@ -49,7 +49,7 @@ type WorkflowWorkerConfig struct {
 
 // NewWorkflowWorkerComponent creates the bald-managed lifecycle component for
 // the workflow timer, signal, and outbox loops.
-func NewWorkflowWorkerComponent(cfg WorkflowWorkerConfig) (appkit.Component, error) {
+func NewWorkflowWorkerComponent(cfg WorkflowWorkerConfig) (api.Component, error) {
 	if cfg.DB == nil || cfg.Publisher == nil {
 		return nil, errors.New("platform: workflow worker requires database and publisher")
 	}

@@ -10,12 +10,13 @@ import (
 	"context"
 	"google.golang.org/grpc"
 
+	"github.com/kalandramo/bald/api"
+	"github.com/kalandramo/bald/app"
 	bootstrapv1 "github.com/kalandramo/bald/bconf/gen/go/bootstrap/v1"
 	baldlog "github.com/kalandramo/bald/log"
-	"github.com/kalandramo/bald/pkg/appkit/mech"
-	"github.com/kalandramo/bald/pkg/middleware/bundle"
+	"github.com/kalandramo/bald/mech"
+	"github.com/kalandramo/bald/middleware/bundle"
 
-	"github.com/kalandramo/bald/pkg/appkit"
 	"github.com/kalandramo/lantai/internal/platform"
 )
 
@@ -23,11 +24,11 @@ import (
 // 在末尾 = 同名单值字段末者胜，因此可以覆盖生成的面/健康检查/拦截器默认值。
 //
 // 多角色树里 role 是当前角色名（接线按角色分叉），单角色树为空串。
-func customOptions(role string) []appkit.Option {
+func customOptions(role string) []app.Option {
 	if role == "workflow-engine" {
 		// 本角色有 gRPC 面：拦截器链按契约段构造（newGRPCChain）。
-		return []appkit.Option{
-			appkit.WithGRPCOptionsContract(newGRPCChain),
+		return []app.Option{
+			api.WithGRPCOptionsContract(newGRPCChain),
 			mech.Components(platform.NewWorkflowRuntimeComponent(platform.WorkflowRuntimeConfig{
 				OnCycleFailure: func(err error) {
 					baldlog.Error(context.Background(), "workflow worker cycle failed", "error", err)

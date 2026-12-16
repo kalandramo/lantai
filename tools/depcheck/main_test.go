@@ -37,10 +37,10 @@ func TestBootstrapExternalConstraintAllowsBaldCapabilities(t *testing.T) {
 		t.Fatal("bootstrap policy should only govern the configured bald prefix")
 	}
 	execConstraint := matrix.ExternalConstraints["execctx"]
-	if externalImportAllowed(execConstraint, "github.com/kalandramo/bald/pkg/appkit") {
+	if externalImportAllowed(execConstraint, "github.com/kalandramo/bald/app") {
 		t.Fatal("bootstrap authorization must not expand execctx imports")
 	}
-	if !externalImportAllowed(execConstraint, "github.com/kalandramo/bald/pkg/contextx") {
+	if !externalImportAllowed(execConstraint, "github.com/kalandramo/bald/contextx") {
 		t.Fatal("execctx should retain its existing contextx import")
 	}
 }

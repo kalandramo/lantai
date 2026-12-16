@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kalandramo/bald/pkg/contextx"
+	"github.com/kalandramo/bald/contextx"
 )
 
 func valid() ExecContext {

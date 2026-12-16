@@ -70,7 +70,7 @@ external_constraints:
   execctx:
     prefix: "github.com/kalandramo/bald/"
     allow:
-      - "github.com/kalandramo/bald/pkg/contextx"
+      - "github.com/kalandramo/bald/contextx"
   bootstrap:
     prefix: "github.com/kalandramo/bald/"
     # 用户 A5 决议：仅 bald 生成器拥有的 bootstrap 树可按需使用任意 bald 能力。

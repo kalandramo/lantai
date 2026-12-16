@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kalandramo/bald/pkg/contextx"
+	"github.com/kalandramo/bald/contextx"
 )
 
 type PrincipalKind string

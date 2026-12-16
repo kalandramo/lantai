@@ -6,21 +6,21 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kalandramo/bald/pkg/appkit"
-	"github.com/kalandramo/bald/pkg/appkit/appcli"
+	"github.com/kalandramo/bald/app"
+	"github.com/kalandramo/bald/appcli"
 
 	"github.com/kalandramo/lantai/internal/bootstrap"
 )
 
 // Execute 运行根命令（serve 为默认行为）。业务子命令经
 // appcli.WithSubcommands(...) 挂入（与默认 serve 并存）；版本注入走
-// -ldflags -X github.com/kalandramo/bald/pkg/appkit/appcli.Version=<v>。
+// -ldflags -X github.com/kalandramo/bald/appcli.Version=<v>。
 func Execute() error {
 	return appcli.Main("lantai-workflow-engine", "Lantai workflow engine bootstrap", func(*cobra.Command, []string) error {
 		// 唯一装配入口：Options() 是 AppSpec 的装配投影（assemble.gen.go）。
-		// 失败在 MustServe 内记日志并以非零码退出。
+		// 失败在 MustRun 内记日志并以非零码退出。
 		// 多角色：本 cmd 只装配 workflow-engine 这一个角色的面与域清单。
-		appkit.MustServe(context.Background(), bootstrap.Options("workflow-engine")...)
+		app.MustRun(context.Background(), bootstrap.Options(bootstrap.RoleWorkflowEngine)...)
 		return nil
 	},
 		appcli.WithPlugins(),
@@ -29,7 +29,7 @@ func Execute() error {
 		appcli.WithSubcommands(customSubcommands()...),
 		// doctor：与 serve 同一份装配 Options——报告必须与真实启动同源。
 		appcli.WithDoctor(func(ctx context.Context) error {
-			return appkit.Doctor(ctx, bootstrap.Options("workflow-engine")...)
+			return app.Doctor(ctx, bootstrap.Options(bootstrap.RoleWorkflowEngine)...)
 		}),
 	)
 }

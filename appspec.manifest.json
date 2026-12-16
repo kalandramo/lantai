@@ -26,7 +26,7 @@
     {
       "path": "cmd/lantai-workflow-engine/app/command.go",
       "ownership": "owned",
-      "hash": "8603d4a8a05cfd0fd225a44743188a832a2353a735d717fcb503d5ec536c6744"
+      "hash": "a9cbaecc207157df5bbca1bb4e1f9a1c80705b4e0506c921aca3af1c58873ea6"
     },
     {
       "path": "cmd/lantai-workflow-engine/app/custom.go",
@@ -46,12 +46,12 @@
     {
       "path": "internal/apiserver/layering_invariant_test.go",
       "ownership": "owned",
-      "hash": "55d24ecb9409475db64240420969de751755c367d5f084a37281306457ae6a35"
+      "hash": "62b0a1c03580ea369c533e796ad1cb7b48f4674b406aeff34ec133dec555bd0d"
     },
     {
       "path": "internal/bootstrap/assemble.gen.go",
       "ownership": "owned",
-      "hash": "85a8bdddbf2aefa69e4127dfe66f933e95e79d484e6af6c3f1c90f01629c8e9c"
+      "hash": "2d4b144587a7a0ead95fe46da0bd7bd2078e4fa3f2798399d52dfd936e65e44d"
     },
     {
       "path": "internal/bootstrap/custom.go",
@@ -61,7 +61,12 @@
     {
       "path": "internal/bootstrap/domains.gen.go",
       "ownership": "owned",
-      "hash": "359f38ffb52fd04e5fee96c89985cb45828b99cbf75604619bc58f0810ff3023"
+      "hash": "5d84ded307781a616aa6c16df9b9cf1b24ed799a65912a2c57ec33a5e02b8935"
+    },
+    {
+      "path": "internal/bootstrap/roles.gen.go",
+      "ownership": "owned",
+      "hash": "0ab8cf7ab48f4fe133bce1bedf8b2819e14e291a2671ae29f8391ed1b7feaef1"
     },
     {
       "path": "internal/bootstrap/seed/policies.go",
