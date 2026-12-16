@@ -257,6 +257,10 @@ func compileTimeoutAction(ot *dsl.OnTimeout) (interpreter.TimeoutAction, error) 
 		return interpreter.TimeoutFail, nil
 	case "reject":
 		return interpreter.TimeoutReject, nil
+	case "manual":
+		return interpreter.TimeoutManual, nil
+	case "escalate":
+		return interpreter.TimeoutEscalate, nil
 	default:
 		return "", fmt.Errorf("未知 action %q", ot.Action)
 	}

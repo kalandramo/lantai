@@ -12,8 +12,16 @@ import (
 var (
 	nameRe       = regexp.MustCompile(`^--\s*name:\s*(\S+)\s*:(\w+)`)
 	whitelistTag = "-- tenant-isolation: cross-tenant-by-design"
-	writeVerbRe  = regexp.MustCompile(`(?i)^\s*(select|update|delete)\b`)
+	writeVerbRe  = regexp.MustCompile(`(?i)^\s*(select|update|delete|with)\b`)
 )
+
+var whitelistQueries = map[string]map[string]bool{
+	"internal/workflow/store/queries/tasks.sql": {"ClaimTasks": true},
+	"internal/platform/scheduler.sql": {
+		"CheckSchedulerSchema":       true,
+		"ListActiveSchedulerTenants": true,
+	},
+}
 
 func main() {
 	dirs := os.Args[1:]
@@ -65,11 +73,14 @@ func checkFile(path string) (int, error) {
 		}
 		body := block.String()
 		if writeVerbRe.MatchString(strings.TrimSpace(firstStatementLine(body))) {
-			if !whitelisted && !strings.Contains(strings.ToLower(body), "tenant_id") {
+			switch {
+			case whitelisted && !isWhitelisted(path, currentName):
+				fmt.Printf("FAIL  %s: 查询 %s 使用了未批准的 cross-tenant-by-design 白名单\n", path, currentName)
+				violations++
+			case !whitelisted && !strings.Contains(strings.ToLower(body), "tenant_id"):
 				fmt.Printf("FAIL  %s: 查询 %s 没有 tenant_id 条件，也没有白名单注释\n", path, currentName)
 				violations++
-			}
-			if whitelisted {
+			case whitelisted:
 				fmt.Printf("INFO  %s: 查询 %s 使用白名单例外（cross-tenant-by-design），请人工确认理由仍成立\n", path, currentName)
 			}
 		}
@@ -102,6 +113,10 @@ func checkFile(path string) (int, error) {
 	}
 	flush()
 	return violations, sc.Err()
+}
+
+func isWhitelisted(path, name string) bool {
+	return whitelistQueries[filepath.ToSlash(path)][name]
 }
 
 func firstStatementLine(body string) string {

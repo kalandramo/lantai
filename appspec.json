@@ -1,0 +1,34 @@
+{
+  "meta": {
+    "name": "lantai",
+    "module": "github.com/kalandramo/lantai",
+    "desc": "Lantai workflow engine bootstrap",
+    "roles": [
+      {
+        "name": "workflow-engine",
+        "server": {
+          "grpc": true,
+          "grpcAddr": ":9091"
+        }
+      }
+    ]
+  },
+  "bootstrap": {
+    "app": {
+      "version": "v0.1.0",
+      "stopTimeout": "15s"
+    },
+    "logger": {
+      "backends": [
+        {
+          "type": "slog",
+          "slog": {
+            "level": "info",
+            "format": "console",
+            "outputPath": "stdout"
+          }
+        }
+      ]
+    }
+  }
+}

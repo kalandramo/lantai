@@ -93,12 +93,14 @@ func (it *Interpreter) Next(s State, ev Event, f *Flow) (Transition, error) {
 
 	b := &builder{}
 	b.add(&AppendRunEvent{
-		Seq:        ev.Seq,
-		EventKind:  ev.Kind,
-		NodeID:     ev.NodeID,
-		Attempt:    ev.Attempt,
-		OccurredAt: ev.OccurredAt,
-		Payload:    eventPayload(ev),
+		Seq:           ev.Seq,
+		EventKind:     ev.Kind,
+		EventType:     persistedEventType(ev.Kind),
+		SchemaVersion: 1,
+		NodeID:        ev.NodeID,
+		Attempt:       ev.Attempt,
+		OccurredAt:    ev.OccurredAt,
+		Payload:       eventPayload(ev, s),
 	})
 
 	var err error
@@ -140,6 +142,25 @@ func (it *Interpreter) Fold(s State, evs []Event, f *Flow) (State, []Command, er
 		all = append(all, tr.Commands...)
 	}
 	return cur, all, nil
+}
+
+// ReplayPersisted decodes versioned C10 rows and folds them through the pure
+// interpreter. Commands are intentionally discarded: replay reconstructs state
+// from the immutable event chain and must not repeat database or external effects.
+func (it *Interpreter) ReplayPersisted(s State, rows []PersistedEvent, f *Flow) (State, error) {
+	cur := s
+	for i, row := range rows {
+		ev, err := DecodeRunEvent(row.Type, row.SchemaVersion, row.Seq, row.OccurredAt, row.Payload, cur)
+		if err != nil {
+			return cur, fmt.Errorf("decode persisted event %d (seq=%d): %w", i, row.Seq, err)
+		}
+		tr, err := it.Next(cur, ev, f)
+		if err != nil {
+			return cur, fmt.Errorf("replay persisted event %d (seq=%d): %w", i, row.Seq, err)
+		}
+		cur = tr.State
+	}
+	return cur, nil
 }
 
 // ---------- 事件处理 ----------
@@ -350,16 +371,45 @@ func (it *Interpreter) onSLADue(ns *State, n Node, ev Event, f *Flow, b *builder
 	taskID := ns.PendingHumanTaskID
 	attempt := ns.Attempt
 	b.add(&CancelTimer{TimerID: ns.PendingTimer})
-	b.add(&CloseHumanTask{HumanTaskID: taskID, Status: "timed_out", CompletedAt: ev.OccurredAt})
-	clearPending(ns)
 
 	switch n.TimeoutAction {
+	case TimeoutEscalate:
+		if len(n.SLAEscalateTo) == 0 {
+			return fmt.Errorf("%w: escalate 缺少 sla.escalate_to", ErrUnexpectedEvent)
+		}
+		if ns.PendingTimeoutActionApplied {
+			// The escalation action has already run and received one full SLA window.
+			ns.PendingTimer = ""
+			ns.PendingAttempt = 0
+			ns.PendingTimerKind = ""
+			return nil
+		}
+		b.add(&EscalateHumanTask{HumanTaskID: taskID, EscalatedTo: n.SLAEscalateTo, At: ev.OccurredAt})
+		// Fired timer rows remain in storage; use the event sequence for a stable new key.
+		timerID := fmt.Sprintf("%s:%d", slaTimerID(ns.RunID, n.ID, attempt, timerSLADue), ev.Seq)
+		ns.PendingTimer = timerID
+		ns.PendingTimerKind = timerSLADue
+		ns.PendingTimeoutActionApplied = true
+		b.add(&ScheduleTimer{TimerID: timerID, FireAt: ev.OccurredAt.Add(n.SLADue), NodeID: n.ID, Attempt: attempt, Purpose: timerSLADue})
+		b.add(&PublishOutbox{Topic: "workflow.human_task.escalated", Key: taskID, Payload: jsonOf(map[string]any{"run_id": ns.RunID, "node_id": n.ID, "human_task_id": taskID})})
+		return nil
+	case TimeoutManual:
+		// C5: manual 到期只结束 SLA 计时，人工任务保持开放且 Run 继续等待。
+		// 清除已触发的 timer 元数据，但保留 PendingHumanTaskID 以接收后续决定。
+		ns.PendingTimer = ""
+		ns.PendingAttempt = 0
+		ns.PendingTimerKind = ""
+		return nil
 	case TimeoutReject:
+		b.add(&CloseHumanTask{HumanTaskID: taskID, Status: "timed_out", CompletedAt: ev.OccurredAt})
+		clearPending(ns)
 		result := jsonOf(map[string]any{"approved": false, "by": "timeout"})
 		setOutput(ns, n.ID, result)
 		b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "succeeded", FinishedAt: ev.OccurredAt, Output: result})
 		return it.routeHumanResult(ns, f, n, attempt, ev, b)
 	default: // TimeoutFail
+		b.add(&CloseHumanTask{HumanTaskID: taskID, Status: "timed_out", CompletedAt: ev.OccurredAt})
+		clearPending(ns)
 		ne := NodeError{Class: ClassFatal, Code: "human_task.timeout", Message: "人工任务超过 SLA 未处理", NodeID: n.ID}
 		b.add(&FinishNodeExecution{NodeID: n.ID, Attempt: attempt, Status: "failed", FinishedAt: ev.OccurredAt, Error: &ne})
 		return it.failNode(ns, f, n, ne, ev, b, 0)
@@ -637,6 +687,7 @@ func clearPending(ns *State) {
 	ns.PendingAttempt = 0
 	ns.PendingTimerKind = ""
 	ns.PendingHumanTaskID = ""
+	ns.PendingTimeoutActionApplied = false
 	ns.PendingSignal = ""
 }
 
@@ -760,32 +811,235 @@ func mergeApproved(result json.RawMessage, approved bool, decidedBy string) json
 	return jsonOf(merged)
 }
 
-func eventPayload(ev Event) json.RawMessage {
+func persistedEventType(kind EventKind) string {
+	switch kind {
+	case EvRunStarted, EvRunCancelled:
+		return "run.state_changed"
+	case EvTaskCompleted:
+		return "human_task.completed"
+	default:
+		return string(kind)
+	}
+}
+
+// eventPayload emits the versioned C10 representation. Readers still accept the
+// pre-C10 payloads already present in wf.run_events; those rows are never rewritten.
+func eventPayload(ev Event, state State) json.RawMessage {
+	nodeID := ev.NodeID
+	if nodeID == "" {
+		nodeID = state.NodeID
+	}
+	attempt := ev.Attempt
+	if attempt == 0 {
+		attempt = state.Attempt
+	}
+	base := map[string]any{"schema_version": 1}
 	switch ev.Kind {
 	case EvRunStarted:
-		return ev.Inputs
+		base["from"] = string(state.Status)
+		base["to"] = string(StatusRunning)
+		base["reason"] = "triggered"
+		base["flow_version"] = state.FlowVersion
+		base["inputs"] = ev.Inputs
 	case EvNodeSucceeded:
-		return ev.Output
+		base["node_id"] = nodeID
+		base["iteration_key"] = ""
+		base["attempt"] = attempt
+		base["output"] = ev.Output
 	case EvNodeFailed:
-		if ev.Error != nil {
-			return jsonOf(*ev.Error)
+		base["node_id"] = nodeID
+		base["iteration_key"] = ""
+		base["attempt"] = attempt
+		if ev.Error == nil {
+			base["error"] = NodeError{Class: ClassFatal, Code: "unknown", Message: "事件缺少 error 字段", NodeID: nodeID}
+		} else {
+			base["error"] = ev.Error
 		}
 	case EvTimerFired:
-		return jsonOf(map[string]string{"timer_id": ev.TimerID})
+		kind := ev.TimerKind
+		if kind == "" {
+			kind = state.PendingTimerKind
+		}
+		base["node_id"] = nodeID
+		base["iteration_key"] = ""
+		base["attempt"] = attempt
+		base["kind"] = kind
+		base["timer_id"] = ev.TimerID
 	case EvRunCancelled:
-		return jsonOf(map[string]string{"reason": ev.Reason})
+		base["from"] = string(state.Status)
+		base["to"] = string(StatusCancelled)
+		base["reason"] = ev.Reason
 	case EvTaskCompleted:
-		return jsonOf(map[string]any{
-			"human_task_id": ev.HumanTaskID, "task_status": ev.TaskStatus,
-			"decided_by": ev.DecidedBy, "result": ev.TaskResult,
-		})
+		base["human_task_id"] = ev.HumanTaskID
+		base["node_id"] = nodeID
+		base["decision"] = ev.TaskStatus
+		base["decided_by"] = ev.DecidedBy
+		base["result"] = ev.TaskResult
 	case EvSignalReceived:
-		return jsonOf(map[string]any{
-			"signal_name": ev.SignalName, "signal_id": ev.SignalID,
-			"dedup_key": ev.DedupKey, "payload": ev.SignalPayload,
-		})
+		base["name"] = ev.SignalName
+		base["dedup_key"] = ev.DedupKey
+		base["signal_id"] = ev.SignalID
+		base["payload"] = ev.SignalPayload
 	}
-	return nil
+	return jsonOf(base)
+}
+
+// DecodeRunEvent reads both versioned C10 rows and the original interpreter payloads.
+// state supplies node/attempt fields that the original payload format omitted.
+func DecodeRunEvent(kind string, schemaVersion int, seq int64, occurredAt time.Time, payload json.RawMessage, state State) (Event, error) {
+	if schemaVersion < 0 || schemaVersion > 1 {
+		return Event{}, fmt.Errorf("interpreter: unsupported event schema version %d for %s", schemaVersion, kind)
+	}
+	if !json.Valid(payload) {
+		return Event{}, fmt.Errorf("interpreter: invalid run event JSON")
+	}
+	// Legacy node.succeeded payloads were the capability output itself and could
+	// be any JSON value, not necessarily an object. Preserve those bytes as-is.
+	if schemaVersion == 0 && kind == string(EvNodeSucceeded) {
+		return Event{Seq: seq, Kind: EvNodeSucceeded, OccurredAt: occurredAt, NodeID: state.NodeID, Attempt: state.Attempt, Output: cloneRaw(payload)}, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return Event{}, fmt.Errorf("interpreter: invalid run event payload: %w", err)
+	}
+	ev := Event{Seq: seq, OccurredAt: occurredAt, NodeID: state.NodeID, Attempt: state.Attempt}
+	get := func(key string, dst any) error {
+		raw, ok := fields[key]
+		if !ok || string(raw) == "null" {
+			return nil
+		}
+		return json.Unmarshal(raw, dst)
+	}
+	legacy := schemaVersion == 0
+	if !legacy {
+		var version int
+		if err := get("schema_version", &version); err != nil {
+			return Event{}, err
+		}
+		if version != 1 {
+			return Event{}, fmt.Errorf("interpreter: unsupported event schema version %d for %s", version, kind)
+		}
+	}
+	switch kind {
+	case "run.started": // legacy pre-C10 type
+		ev.Kind = EvRunStarted
+		ev.Inputs = cloneRaw(payload)
+	case "run.state_changed":
+		var to string
+		if err := get("to", &to); err != nil {
+			return Event{}, err
+		}
+		switch to {
+		case string(StatusCancelled):
+			ev.Kind = EvRunCancelled
+			if err := get("reason", &ev.Reason); err != nil {
+				return Event{}, err
+			}
+		case string(StatusRunning):
+			ev.Kind = EvRunStarted
+			if legacy {
+				ev.Inputs = cloneRaw(payload)
+			} else if err := get("inputs", &ev.Inputs); err != nil {
+				return Event{}, err
+			}
+		default:
+			return Event{}, fmt.Errorf("interpreter: unsupported run.state_changed target %q", to)
+		}
+	case string(EvNodeSucceeded):
+		ev.Kind = EvNodeSucceeded
+		if err := get("node_id", &ev.NodeID); err != nil {
+			return Event{}, err
+		}
+		if err := get("attempt", &ev.Attempt); err != nil {
+			return Event{}, err
+		}
+		if legacy {
+			ev.Output = cloneRaw(payload)
+		} else if raw, ok := fields["output"]; ok {
+			ev.Output = cloneRaw(raw)
+		}
+	case string(EvNodeFailed):
+		ev.Kind = EvNodeFailed
+		if err := get("node_id", &ev.NodeID); err != nil {
+			return Event{}, err
+		}
+		if err := get("attempt", &ev.Attempt); err != nil {
+			return Event{}, err
+		}
+		if legacy {
+			var ne NodeError
+			if err := json.Unmarshal(payload, &ne); err == nil {
+				ev.Error = &ne
+			}
+		} else if err := get("error", &ev.Error); err != nil {
+			return Event{}, err
+		}
+	case string(EvTimerFired):
+		ev.Kind = EvTimerFired
+		if err := get("node_id", &ev.NodeID); err != nil {
+			return Event{}, err
+		}
+		if err := get("attempt", &ev.Attempt); err != nil {
+			return Event{}, err
+		}
+		if err := get("timer_id", &ev.TimerID); err != nil {
+			return Event{}, err
+		}
+		if legacy {
+			ev.TimerKind = state.PendingTimerKind
+		} else if err := get("kind", &ev.TimerKind); err != nil {
+			return Event{}, err
+		}
+	case "task.completed", "human_task.completed":
+		ev.Kind = EvTaskCompleted
+		if err := get("human_task_id", &ev.HumanTaskID); err != nil {
+			return Event{}, err
+		}
+		if err := get("node_id", &ev.NodeID); err != nil {
+			return Event{}, err
+		}
+		decision := "decision"
+		result := "result"
+		if legacy {
+			decision, result = "task_status", "result"
+		}
+		if err := get(decision, &ev.TaskStatus); err != nil {
+			return Event{}, err
+		}
+		if err := get("decided_by", &ev.DecidedBy); err != nil {
+			return Event{}, err
+		}
+		if raw, ok := fields[result]; ok {
+			ev.TaskResult = cloneRaw(raw)
+		}
+	case string(EvSignalReceived):
+		ev.Kind = EvSignalReceived
+		name := "name"
+		data := "payload"
+		if legacy {
+			name, data = "signal_name", "payload"
+		}
+		if err := get(name, &ev.SignalName); err != nil {
+			return Event{}, err
+		}
+		if err := get("signal_id", &ev.SignalID); err != nil {
+			return Event{}, err
+		}
+		if err := get("dedup_key", &ev.DedupKey); err != nil {
+			return Event{}, err
+		}
+		if raw, ok := fields[data]; ok {
+			ev.SignalPayload = cloneRaw(raw)
+		}
+	case "run.cancelled":
+		ev.Kind = EvRunCancelled
+		if err := get("reason", &ev.Reason); err != nil {
+			return Event{}, err
+		}
+	default:
+		return Event{}, fmt.Errorf("interpreter: unsupported persisted event type %q", kind)
+	}
+	return ev, nil
 }
 
 // jsonOf 永不失败：入参都是本包自有的可序列化类型。

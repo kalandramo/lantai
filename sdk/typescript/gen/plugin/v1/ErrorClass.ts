@@ -1,0 +1,23 @@
+// Original file: ../../proto/plugin/v1/plugin.proto
+
+export const ErrorClass = {
+  ERROR_CLASS_UNSPECIFIED: 'ERROR_CLASS_UNSPECIFIED',
+  ERROR_CLASS_RETRYABLE: 'ERROR_CLASS_RETRYABLE',
+  ERROR_CLASS_FATAL: 'ERROR_CLASS_FATAL',
+  ERROR_CLASS_POLICY_DENIED: 'ERROR_CLASS_POLICY_DENIED',
+  ERROR_CLASS_OUTCOME_UNKNOWN: 'ERROR_CLASS_OUTCOME_UNKNOWN',
+} as const;
+
+export type ErrorClass =
+  | 'ERROR_CLASS_UNSPECIFIED'
+  | 0
+  | 'ERROR_CLASS_RETRYABLE'
+  | 1
+  | 'ERROR_CLASS_FATAL'
+  | 2
+  | 'ERROR_CLASS_POLICY_DENIED'
+  | 3
+  | 'ERROR_CLASS_OUTCOME_UNKNOWN'
+  | 4
+
+export type ErrorClass__Output = typeof ErrorClass[keyof typeof ErrorClass]

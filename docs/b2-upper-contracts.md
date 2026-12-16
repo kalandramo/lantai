@@ -71,8 +71,8 @@
 | D1 Go 内核 | 平台内核（身份、策略、引擎、调度、网关、沙箱编排、审计）用 Go | 插件动态性弱，靠进程外协议补 | 内核目录只含 `.go`；TS 只在 `sdk/`、`web/`、插件内 | 已接受 |
 | D2 进程外插件协议 | 禁用 Go `plugin` 包；插件经 Unix socket 的 gRPC 通信 | 每次调用有 RPC 开销，亚毫秒到毫秒级为经验值，**P0.7 需实测** | F14、C15 §5.4 | 已接受 |
 | D3 DSL 加解释器 | 控制流只由解释器按 DSL 决定 | 表达力受限，复杂逻辑进 `code` 节点 | F1、F2、F6 | 已接受 |
-| D4 PG 持久化 | 引擎、事件、队列都在 PostgreSQL | 规模上限低于专用引擎；P0.5 压测决定是否启用 D5 | F3、F8 | 已接受，G2 复核 |
-| D5 Workflow Port | 引擎对上层暴露 `port` 接口，将来可换 Temporal | 多一层接口 | `internal/workflow/port` 是 engine 的唯一对外入口 | 已接受 |
+| D4 Temporal 执行后端 | P0 PG 引擎实测未达 3,000 tasks/s 与 200ms 调度 P95，按 A1 §7.8 切换 Temporal；PostgreSQL 保留定义与投影 | 额外 Temporal 集群/存储及 projection 一致性运维 | F3、F8；G2 裁决见 docs/changes/P0-G2-workflow-backend.md | G2 已裁决；adapter 在 P1 落地 |
+| D5 Workflow Port | API、Channel、Agent 只依赖 port 接口；Temporal 为首个生产 adapter | 多一层接口 | internal/workflow/port 是唯一对上入口 | 已接受，G2 后升级为强制 |
 | D6 Agent 有界活动 | Agent 节点必须有预算、Schema、置信度出口 | 不支持开放式自主任务 | F4、PRD 原则 2；DSL 规则 E012 | 已接受 |
 | D7 沙箱 | 用户代码默认 gVisor 或 microVM，默认全禁网 | 冷启动成本，靠预热池 | F9 | 已接受，G2 复核 |
 | D8 Capability 目录 | Tool、Command、Query、Event 是 Capability 的子类型 | 契约治理成本 | F4、F5 | 已接受 |
@@ -127,7 +127,7 @@
 - **决议**：选 1。引擎在更新 `runs` 行（乐观锁 `version`）的同一事务内递增 `runs.last_event_seq` 并用其作为新事件的 `seq`，因此同一 Run 内 `seq` 不会重复。
 - **代价**：数据库不替我们兜底 `(run_id, seq)` 唯一；需要测试覆盖。
 - **护栏**：属性测试"并发推进同一 Run 时 seq 连续无重复"；DDL 不增加不被引擎使用的唯一约束。
-- **状态**：待你批准（CR-01）。
+- **状态**：已接受（CR-01，见 `docs/decisions-log.md`）。
 
 ### ADR-16　默认拒绝的枚举化
 
@@ -165,6 +165,7 @@ CREATE TABLE wf.runs (
   flow_version    bigint      NOT NULL,           -- 创建时固化，之后不变
   agent_versions  jsonb       NOT NULL DEFAULT '{}'::jsonb, -- {"contract-reviewer": 5}，创建时固化
   policy_ver      text        NOT NULL,           -- 创建时固化
+  execution_context jsonb,                         -- Run 启动身份快照；历史 Run 可为 NULL，禁止用 worker 身份补齐
   state           text        NOT NULL,
   context         jsonb       NOT NULL DEFAULT '{}'::jsonb,   -- 节点输出索引，大对象为 URI
   trigger_id      text        NOT NULL,
@@ -182,6 +183,8 @@ CREATE TABLE wf.runs (
      'Cancelling','Cancelled','Compensating','Compensated','CompensationFailed')),
   CONSTRAINT ck_runs_depth CHECK (depth >= 0 AND depth <= 8)
 );
+-- execution_context 固化 A1 §5.3 的 Run 级身份：租户、workspace、principal、RunID、TraceID、初始 BudgetLease、PolicyVer、DataClass、Deadline。
+-- NodeID/Attempt 随当前 task 派生；预算实时余额由 Capability Broker 权威账本维护，不回写此不可变快照。
 CREATE INDEX idx_runs_tenant_state ON wf.runs (tenant_id, state, updated_at);
 CREATE INDEX idx_runs_session      ON wf.runs (tenant_id, session_id) WHERE session_id IS NOT NULL;
 CREATE INDEX idx_runs_parent       ON wf.runs (tenant_id, parent_run_id) WHERE parent_run_id IS NOT NULL;
@@ -198,6 +201,7 @@ CREATE TABLE wf.run_events (
   seq         bigint      NOT NULL,
   created_at  timestamptz NOT NULL,
   type        text        NOT NULL,
+  schema_version smallint NOT NULL DEFAULT 0, -- 0 = 历史格式；新事件按 payload schema 版本写入
   payload     jsonb       NOT NULL,
   prev_hash   bytea       NOT NULL,   -- 同一 run 上一事件的 hash，首事件为 32 字节零值
   hash        bytea       NOT NULL,   -- sha256(prev_hash || canonical_json(type,payload,seq,created_at))
@@ -342,7 +346,7 @@ CREATE TABLE wf.capability_invocations (          -- Broker 幂等去重表
 
 ## 3. 租户隔离的两层保护
 
-1. **应用层**：所有 sqlc 查询带 `tenant_id = @tenant_id`。`make tenant-isolation-check` 解析 `sqlc` 生成的查询文本，缺条件且无白名单注释则失败。
+1. **应用层**：业务 sqlc 查询带 `tenant_id = @tenant_id`。`make tenant-isolation-check` 扫描 workflow store、controlplane 与 platform scheduler SQL；任务领取与 P0-CR-10 限定的 cp.tenants scheduler 元数据查询可逐查询注释白名单，scheduler 不得读取租户业务数据。
 2. **数据库层（RLS，兜底）**：
 
 ```sql
@@ -500,7 +504,7 @@ Agent 节点没有 `next` 之外的"让模型决定去向"字段。`route` 只�
 |---|---|---|
 | `assignee` | 是 | `{ user: ... }`、`{ role: ... }` 或 `{ expr: "..." }` 三选一 |
 | `form` | 是 | 表单 Schema 路径 |
-| `sla` | 是 | `{ due: <时长>, escalate_to: <assignee> }` |
+| `sla` | 是 | `{ due: <时长>, escalate_to?: <assignee> }`；`escalate_to` 省略或空对象表示不升级（P0-CR-08） |
 | `on_timeout` | 是 | `{ action: escalate | reject | manual }`。**枚举不含 `approve`**（F10） |
 | `on_result` | 条件 | 列表，元素 `{ when, goto }`；若省略则必须有 `next` |
 
@@ -512,6 +516,7 @@ Agent 节点没有 `next` 之外的"让模型决定去向"字段。`route` 只�
 
 - 若 `sla.escalate_to` 有值：在 `due` 时刻触发升级（`EscalateHumanTask` 命令），随后再等待一个相同长度的 due 窗口；窗口到期后执行 `on_timeout.action`。
 - 若 `sla.escalate_to` 为空：在 `due` 时刻直接执行 `on_timeout.action`。
+- `on_timeout.action: escalate` 要求存在 `sla.escalate_to`；到处置时升级到该目标并再等待一个 `due` 窗口。该额外窗口到期后保留人工任务与 waiting 状态并停止 SLA 计时，等待人工完成或 Run 取消。
 - 升级窗口与初始窗口等长（均为 `sla.due` 声明的时长），这是唯一支持的语义；不支持独立的 `escalate_at` 字段（A5 L2 才能扩展）。
 
 **`on_timeout.action` 的输出**

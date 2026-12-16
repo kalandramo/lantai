@@ -1,0 +1,14 @@
+# 生成一次（bald gen app 播种；此后归你维护）：模块名/依赖模块/lint 是树的
+# 属性，不是生成器的推导结果。--check 只判存在性。
+version: v2
+modules:
+  - path: proto
+    name: buf.build/kalandramo/lantai
+    lint:
+      use:
+        - STANDARD
+# 契约模板 import 的三个模块。首次 buf generate 会拉取并写入 buf.lock（入库）。
+deps:
+  - buf.build/googleapis/googleapis
+  - buf.build/bufbuild/protovalidate
+  - buf.build/kalandramo/bald-bconf

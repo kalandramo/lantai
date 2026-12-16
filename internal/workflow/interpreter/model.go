@@ -81,7 +81,8 @@ type State struct {
 
 	// PendingHumanTaskID 是当前等待的人工任务的确定性键字符串（CR-14）。
 	// 非空表示运行正在等待该任务完成；task.completed 事件必须携带相同的键。
-	PendingHumanTaskID string `json:"pending_human_task_id,omitempty"`
+	PendingHumanTaskID          string `json:"pending_human_task_id,omitempty"`
+	PendingTimeoutActionApplied bool   `json:"pending_timeout_action_applied,omitempty"`
 
 	// PendingSignal 是当前等待的信号名。非空时 signal.received 必须匹配才能消费。
 	PendingSignal string `json:"pending_signal,omitempty"`
@@ -148,7 +149,8 @@ type Event struct {
 	Error  *NodeError      `json:"error,omitempty"`  // node.failed
 
 	// timer
-	TimerID string `json:"timer_id,omitempty"` // timer.fired
+	TimerID   string `json:"timer_id,omitempty"`   // timer.fired
+	TimerKind string `json:"timer_kind,omitempty"` // 持久事件中的 C10 timer kind
 
 	// cancellation
 	Reason string `json:"reason,omitempty"` // run.cancelled
@@ -166,6 +168,15 @@ type Event struct {
 	SignalPayload json.RawMessage `json:"signal_payload,omitempty"` // signal.received
 }
 
+// PersistedEvent is the immutable event row projection consumed by replay.
+type PersistedEvent struct {
+	Seq           int64
+	Type          string
+	SchemaVersion int
+	OccurredAt    time.Time
+	Payload       json.RawMessage
+}
+
 // Command 是解释器对引擎的指令。所有命令在同一事务内按返回顺序执行。
 type Command interface {
 	Kind() string
@@ -174,12 +185,14 @@ type Command interface {
 // AppendRunEvent 把本次输入事件写入 wf.run_events。
 // 每次转换的第一条命令恒为它：事件落库与状态推进必须同一事务（F3）。
 type AppendRunEvent struct {
-	Seq        int64           `json:"seq"`
-	EventKind  EventKind       `json:"event_kind"`
-	NodeID     string          `json:"node_id,omitempty"`
-	Attempt    int             `json:"attempt,omitempty"`
-	OccurredAt time.Time       `json:"occurred_at"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
+	Seq           int64           `json:"seq"`
+	EventKind     EventKind       `json:"event_kind"`
+	EventType     string          `json:"event_type,omitempty"` // C10 持久化事件名；空值表示旧格式
+	SchemaVersion int             `json:"schema_version,omitempty"`
+	NodeID        string          `json:"node_id,omitempty"`
+	Attempt       int             `json:"attempt,omitempty"`
+	OccurredAt    time.Time       `json:"occurred_at"`
+	Payload       json.RawMessage `json:"payload,omitempty"`
 }
 
 func (AppendRunEvent) Kind() string { return "append_run_event" }

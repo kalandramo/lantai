@@ -1,29 +1,68 @@
 # P0 底座与事务验收阶段
 
-日期：2026-12-15。基线：cdf573c。依据：A1 总设计、B1 P0.0/P0.3/P0.4、B2 G1、C15 与已接受的 CR-09 至 CR-24。
+日期：2026-12-16。基线：cdf573c。依据：A1 总设计、B1 P0.0 至 P0.10、B2 G1、C15 与已接受的 CR-09 至 CR-24。下文按日期追加证据，早期状态以最新验收记录为准。
 
-## 本阶段交付
+## 当前验收快照（2026-12-16，优先于下方历史记录）
 
-1. 核对已有决议，登记尚未裁决的契约冲突；不把旧文档中的“等待 Q1/Q2”重新作为前置审批。
-2. 通过 appspec 与 bald Provider 启动最小 workflow-engine 服务，验证健康检查、逆序停机、审计和租户注册；生成物只由生成器维护。
+| 范围 | 已有证据 | 剩余验收 |
+|---|---|---|
+| P0.0–P0.4 | bald 服务装配、DSL/解释器、PG16 事务和租约、timer/signal/outbox、任务执行器进程崩溃接管 | P0.3 的 3000 tasks/s 尚未达到；完整 bald worker 服务进程故障验收仍缺 |
+| P0.5 | 100k Run 完整 worker 负载：90k 等待、10k 双能力节点；20k 次调用无重复、10k durable 消息；全部执行 Run 的哈希链与完整快照回放一致 | 受控 100 Run/s 的 P95=64.778ms；最新突发 1169.1 tasks/s、P95=3.957s 未达标（预留批次 256）；受控 100 Run/s 下 P95=81.651ms 不代表容量通过；更大 reservation 收益有限，已按 A1 G2 后备路线裁决 Temporal |
+| P0.6 | Manager 默认 DenyAll、可信扫描检查、OCI/gVisor 后端与真实 runsc OCI lifecycle | cgroup 资源效果、manager bald 装配、预热池、租户隔离压力与生产冷启动测量 |
+| P0.7 | Deno 宿主、TS SDK 与 Code Node；真实 Go gRPC 客户端验证权限、上下文精度、超时、Drain、停机 | 本机原型通过，T2 内核隔离依赖 P0.6 |
+| P0.8 | Egress Proxy 原型及本地 HTTPS 转发、特殊地址阻断用例 | 完整阻断矩阵、bald 服务装配与沙箱接线 |
+| P0.9 | TS 飞书 webhook 校验器与消息标准化已有验签/解密/challenge、群/单聊、@bot、文本/文件键解析及契约测试 | Plugin Host 接入、事件去重+outbox、消息/文件/卡片回调链路、真实测试应用 |
+| P0.10 | PG 后端未达性能门槛；依据 A1 后备路线裁决采用 Temporal，D4/D5 与决策日志已更新 | 沙箱冷启动、cgroup 资源执行和出站代理矩阵仍待验收；Temporal adapter/部署列入 P1 |
+
+本轮常规门禁与独立 PG16 + JetStream 集成、Deno 验收通过；当前 scheduler Batch 改动的结构、依赖、租户隔离检查、lint、build 与全仓 race 也再次通过。完整 100k worker 负载正确性通过，但性能断言仍失败。capability-lint 为 4 个有效 Manifest、0 错误，保留不可逆能力已要求审批的警告。两轮新建容器均已删除。上述通过不覆盖突发容量失败和未交付项。
+
+完整 Broker、Agent Runtime、控制面与设计器按 B1 属于后续 P1 工作包；提前实现的能力目录与 Broker 调用管线核心不代表生产适配器已完成。P0 尚未全部验收，尚未提交、推送。完整负载的环境、未达标数据与复现方式见 docs/p0-load-report.md。
+
+## 历史实施记录
+
+以下按当时工作进展记录，其中“尚未完成”等表述以本页当前验收快照为准。
+
+## 本阶段初始交付
+
+1. 核对已有决议，登记并解决契约冲突；不把旧文档中的“等待 Q1/Q2”重新作为前置审批。
+2. 通过 appspec 与 bald Provider 启动 workflow-engine gRPC 服务；已验证健康检查、gRPC 请求审计和 SIGTERM 停机。生成物由 bald 维护；timer/signal/outbox worker 生命周期已接入，普通 capability task 执行原型已通过 PG16 用例；Run 执行上下文快照已落库并在执行前校验，但生产 Run 创建入口与完整 Broker 仍待完成。
 3. 给现有事务应用器补齐生产可用的事务入口和真实 PostgreSQL 16 集成验收：提交、回滚、乐观锁冲突、重复输入、租户隔离、连接中断恢复。测试数据库不可达必须失败，不能 Skip。
 4. CI 执行同一套验收，记录 G1 缺项和后续 B3/B4 工作。
 
-本阶段不宣称 G1 全包冻结或 G2 通过；worker 完整调度、CEL、沙箱、飞书、10 万 Run 压测仍按原路线图推进。
+本阶段不宣称 G1 全包冻结或 G2 通过；普通任务 worker 完整调度、完整 transition 级规模/延迟、生产沙箱、Deno、飞书端到端仍按原路线图推进。100k Run/Task 数据库领取原型结果见 docs/p0-load-report.md。
 
-## A5 变更提案（待确认，不是已接受决议）
+## 最新验收（2026-12-16）
+
+Capability 目录已实现 C6 Manifest 注册校验与输入/输出 JSON Schema 编译；禁止远程 Schema 引用，校验补偿目标、任意长度补偿环和重复版本。CI 的 capability-lint 与运行时共用解析器，缺失目录或空清单集会失败。场景 A 的四份 manifest 已齐备；不可逆的 contract.revert_status 示例按 AGENTS.md 第 5 条显式要求审批。此项只证明契约和校验器，连接器实际行为仍待验收。
+
+Broker.Service 已实现按固定 ExecContext 调用目录、鉴权端口、预算账本端口、Schema 校验、限流端口、幂等账本端口、Provider、输出校验和审计的管线。单测验证固定策略身份传播、Provider 截止时间收紧、同键成功结果复用、同键异体拒绝、预算/权限/Schema 拒绝、未确认副作用分类及审计失败不泄漏输出。策略、预算、限流、幂等和审计的持久化端口及生产服务装配仍未实现，不能据此宣称完整 Broker 已接入。
+
+本轮在新建的独立 PostgreSQL 16 与 NATS JetStream 容器上，从空库应用 migrations 1 至 11 的现有迁移并运行 make test-integration，全部通过；测试后两个临时容器均已删除。全仓 structure-check、dep-check、tenant-isolation-check、capability-lint、lint、build、race 测试和 bald-gen-check 均通过。capability-lint 为 4 个有效 manifest、0 错误，保留不可逆能力的说明性警告。Run 启动入口已经补齐；API 触发接线和完整任务 worker 进程崩溃接管仍待完成。
+
+P0 总目标继续按 B1 P0.0 至 P0.10 验收。尚未完成完整 transition/调度负载、任务进程崩溃接管、gVisor 后端与资源/租户隔离实测、Deno Code Node、飞书真实应用端到端及 G2 决策记录。当前改动仍在工作区，待全部 P0 验收完成后再提交和推送。
+
+## 最新增量（2026-12-16）
+
+能力目录新增严格的 C6 Manifest 解析、输入/输出 JSON Schema 编译、远程 Schema 引用阻断、补偿目标与任意长度补偿环校验；capability-lint 与运行时共用校验器。场景 A 的四份 manifest 已齐，不可逆的 contract.revert_status 示例显式要求审批。Broker.Service 新增调用管线核心与单元验收；持久化策略、预算、限流、幂等、审计端口及生产装配仍待实现，不能据此宣称完整 Broker 已接入。
+
+新增 capability task 执行器进程崩溃验收：子进程在外部幂等端点已提交效果、Run 结果尚未提交时退出；替代进程等数据库真实租约到期后领取同一任务，以原键重试，验证请求两次、外部效果一次、Run 最终成功且任务被原子消费；重复投递不再调用端点，事件哈希检查与纯函数回放得到一致终态。该测试覆盖真实执行器与外部幂等端点，不代表生产 Broker、完整 bald worker 服务重启或性能验收。
+
+make test-containers 新增一次性 PG16 + JetStream 验收入口，从空数据库迁移至当前版本，运行全部集成测试，成功和失败均清理本次创建的容器。本轮已运行并通过，临时容器已删除。全仓 race、lint/build、结构、依赖、租户隔离、Capability 与 bald 生成检查通过；新增能力目录与 Broker 校验测试也通过。P0.5 的完整负载、P0.6 gVisor 资源/租户隔离、P0.7 Deno、P0.9 飞书真实应用与 P0.10 决策仍未完成，工作区尚未提交和推送。
+
+## A5 裁决（2026-12-15 已接受）
 
 | 编号 | 级别 | 冲突与拟议处理 | 影响与回退 |
 |---|---|---|---|
-| P0-CR-01 | L3 | CR-16 记录的 approve/reject/fail 与 A1 §7.7、C15 F10、C5 enum（escalate/reject/manual）不一致。按上位规则已删除 approve 路径；仍需裁决 escalate/manual 的运行语义，以及已发布 FlowVersion 的兼容策略。候选语义：reject 产生拒绝结果；manual 保留待办并通知人工接管；escalate 转交指定升级人，均不得自动批准。 | 已禁用 approve；escalate/manual 暂不能通过 engine Compile。需确定语义及旧运行兼容方案后再实现；不原地改写已发布 FlowVersion。 |
+| P0-CR-01 | L3 | CR-16 记录的 approve/reject/fail 与上位契约不一致。approve 禁止；manual 保持 waiting、不自动处置。escalate 在处置时转交 `escalate_to` 并再等待一个 due 窗口，窗口结束后保留人工等待且不再续期。已发布 FlowVersion 按版本保留原语义，新语义仅适用于新发布版本。 | manual 已实现；本轮补齐 escalate 和 DSL 编译支持；旧 FlowVersion 不原地改写。 |
 | P0-CR-02 | L2 | C4/C6 缺少 CR-24 已实现的 pending 占位状态。拟明确 pending 由引擎事务创建，Broker 原子领取为 in_flight；仅成功结果可复用，outcome_unknown 不自动重试。 | 明确状态所有权，不在本阶段假造完整 Broker；兼容新增状态，回退须停派发后处理 pending。 |
-| P0-CR-03 | L2 | C15 指定 internal/bootstrap 为 bald owned 生成物，同时声称只有 platform 可 import appkit。拟允许生成器维护的 bootstrap 和纯装配 cmd import bald 装配 API，业务域仍禁止。业务 Provider 适配器一律放 platform。 | 不改变业务域依赖方向；若生成器支持不泄露 appkit 的入口，则优先无需例外的布局。 |
+| P0-CR-03 | L2 | bald 生成器拥有的 `internal/bootstrap` 可按需使用 bald 能力；必要时可在 bald 实现所需能力。业务域仍按各自依赖边界使用平台接口。 | 用户 2026-12-15 批准 P0-CR-09 的扩展范围；depcheck 仅对 bootstrap 生成树开放 bald 前缀，其它域不变。 |
 | P0-CR-04 | L3 | A1 插件生命周期方法与 C7 三个 RPC 不一致。拟保留三 RPC 为当前线协议，其余生命周期由宿主内部编排；若需要新增 RPC，单独定协议版本。 | 本阶段不实现插件宿主，确认后更新对应章节；不预留 proto 字段。 |
 | P0-CR-05 | L3 | C5 wait.until 写时间表达式，CR-15 和实现注释提到 CEL 复评。拟维持 CR-15 的显式不支持，本阶段不扩展 until，待 B3 明确时间/条件二者之一及唤醒来源后实现。 | 不改变现有行为，仅登记决策依赖。 |
-| P0-CR-06 | L2 | A1 §7.5 要求持久状态恢复/事件回放；B2 C10 的事件目录与解释器 `EventKind`、`eventPayload` 字段不一致。拟以被批准的一份目录为唯一 canonical contract，统一解释器事件、持久化 payload、Schema 和回放测试；未裁决前不实现回放。 | 可能影响已写入的 `wf.run_events`。需定义 schema/version 兼容与历史数据重放规则后再迁移。 |
-| P0-CR-07 | L2 | A1 要求 timer/outbox 调度恢复，而 AGENTS.md/C15 F8 只豁免 `ClaimTasks` 跨租户读取。采用逐租户调度 API：查询从 `ExecContext` 取 tenant_id，并受 RLS 保护，不扩大白名单。已实现 outbox 的租户内领取/投递原语；平台仍需定义可靠、公平地产生逐租户 scheduler context 的机制。 | 当前无表或白名单变更；timer 消费和平台级租户任务分配仍待实现。 |
+| P0-CR-06 | L2 | C10 是新持久事件唯一 canonical contract；补齐事件 Schema 与解释器映射。旧事件保留原字节及哈希链，按版本读取，禁止重写历史行。 | 新格式须带 schema version；旧格式兼容读取。回放入口按两种格式解码。 |
+| P0-CR-07 | L2 | 候选租户来自 active cp.tenants；持久化状态维护多副本加权轮转；每次逐租户构造 ExecContext，业务查询继续受 tenant_id 与 RLS 限制。 | 选择器状态存于 cp.tenants 租户行；PG16 集成测试覆盖权重分配与并发选择。不增加 wf.* 跨租户扫描。 |
+| P0-CR-08 | L2 | `sla.escalate_to` 改为可选；省略与显式空对象均表示不升级。`action: escalate` 需有非空升级目标。 | 已同步 Schema 与 DSL 静态检查。 |
 
-CR-01 中 `approve` 的优先级冲突按 A1 §7.7、C15 F10 和仓库 AGENTS.md 的上位约束裁决：超时动作不得自动批准，现已从 compiler/interpreter 路径移除。CR-16 的旧实现记录不再授权 `approve`。`escalate`/`manual` 当前虽通过 DSL 静态枚举，但 engine Compile 会显式报未知 action；这是待裁决语义的编译期限制，必须在发布前统一 DSL 检查与编译行为。已发布流程的兼容策略也仍待裁决。
+CR-01 中 `approve` 的优先级冲突按上位约束裁决：超时动作不得自动批准。`manual` 到期后保留等待中的人工任务。`escalate` 向配置目标转交并等待一个额外 SLA 窗口，到期后保留人工等待且停止计时；发布版本冻结语义，历史版本不重写。CR-03、06、07、08 的处理如上表，用户已接受全部建议。
 
 CR-20 已接受的 workflow 事件链算法不与 C10 审计链合并：wf.run_events 使用 CR-20，aud.audit_events 按 C10 单独定义。二者属于不同数据流。
 
@@ -50,33 +89,63 @@ outbox 改动后再次执行：`make test-integration`（PG16）通过；`gate-a
 
 追加 outbox 进程崩溃注入：PG16 集成测试通过。子进程在持有待发 outbox 行锁、进入发布回调后退出；父进程验证事务回滚、记录仍待发布，并以同一 outbox_id 重试成功。该测试验证 outbox 发布器的进程崩溃恢复，不等价于完整 workflow worker 的任务执行崩溃测试。
 
-新增逐租户 timer 到期处理原语 `ProcessDueTimers`：在 `ExecContext` tenant 下用 `FOR UPDATE SKIP LOCKED` 锁定到期 timer，回调与 `fired_at` 更新位于同一事务；PG16 集成测试验证回调失败时 timer 标记和回调数据库写入一起回滚、跨租户不可见、并发 worker 跳过锁定行。它尚未绑定解释器 timer 事件与 Run 状态迁移，也没有完整 worker 崩溃接管测试。
+新增逐租户 timer 到期处理原语 `ProcessDueTimers`：在 `ExecContext` tenant 下用 `FOR UPDATE SKIP LOCKED` 锁定到期 timer，在回调前写入 `fired_at`；二者和回调写入位于同一事务，使解释器回调能删除当前到期 timer 而不触发后续标记更新失败。PG16 集成测试验证回调失败回滚、同一回调删除当前 timer、跨租户隔离和并发 worker 跳过锁定行。它尚未绑定解释器 timer 事件与 Run 状态迁移，也没有完整 worker 崩溃接管测试。
+
+补齐 C5 `human_task.on_timeout.action: manual`：DSL 合法值现可编译到解释器 IR；SLA 到期只取消 timer 并清理 timer 元数据，Run 保持 waiting、人工任务保持打开，后续 `task.completed` 仍可结束节点。覆盖编译映射与解释器到期/后续完成人工任务的回归测试通过。
 
 timer 原语追加进程崩溃注入：PG16 race 集成测试通过。子进程在 timer 回调已写入 outbox、仍持有 timer 事务时退出；父进程确认 timer 仍待处理且回调写入已回滚，随后重试并在同一事务提交 fired 标记和 outbox 写入。该证据只覆盖 timer 回调原语，不代表完整 workflow worker 的任务执行、解释器推进和租约接管已通过进程崩溃验收。
 
-本阶段已证明持久化命令写入和事务回滚，并实现 outbox 租户内至少一次发布及 timer 租户内领取/事务回调原语。但 signal 匹配/消费入口、timer 到解释器的状态推进、平台级租户公平调度和事件日志回放仍未完成，因此不能据此宣称 B3 调度闭环完成。
+本阶段已补齐租户内 timer→解释器事务推进、signal 消费和逐租户 outbox 发布；bald 生命周期组件将 PostgreSQL pool、JetStream publisher、CEL interpreter、FlowVersion resolver 与共享租户选择器装配为 worker。普通 capability task 领取与执行原型、Run 启动入口已补齐，但当前服务装配未注入生产 Broker。完整进程崩溃接管与端到端规模测试仍未完成。
 
 ## 后续门槛
 
-P0-CR-06 的具体差异：A1 §7.5 要求从持久状态/事件恢复工作流；B2 C10 定义的事件名与 payload 字段和当前解释器事件不同，且当前部分 `eventPayload` 会丢弃 `node_id`、`attempt`。统一事件目录和 schema 之前，无法可靠实现事件回放。P0-CR-07 则明确了全局调度查询与当前 tenant-isolation 白名单的冲突。两项均按 AGENTS.md 的 A5 流程待裁决。
+P0-CR-06 的具体差异：A1 §7.5 要求从持久状态/事件恢复工作流；B2 C10 定义的事件名与 payload 字段和原解释器事件不同，且部分旧 eventPayload 会丢弃 node_id、attempt。按已接受决议，新事件遵循 C10，旧事件原样保留并按版本解码。C10 写入格式、版本化读取、哈希链校验、FlowVersion resolver 与纯函数回放入口已实现；resolver 的真实数据库集成与端到端恢复验收仍未完成。P0-CR-07 的租户发现冲突已由 P0-CR-10 明确允许平台 scheduler 读取 cp.tenants 行内调度元数据与轮转状态；租户业务表仍逐租户查询。
 
 ### A5 裁决依据与实现影响
 
-CR-06 的代码/文档差异已核对到具体字段：C10 使用 `run.created`，解释器使用 `run.started`；C10 要求节点事件含 `node_id`、`iteration_key`、`attempt`，当前 `node.succeeded` 只持久化输出、`node.failed` 只持久化错误；C10 的 `timer.fired` 记录 `kind`，当前只记录 `timer_id`；C10 的 signal payload 使用 `name`，当前使用 `signal_name` 并额外写入 `signal_id`、`payload`。解释器另有 `run.cancelled`、`task.completed`，C10 当前目录没有对应映射。仓库目前也没有 `schemas/events/` 下的事件 Schema 文件。推荐由 C10 作持久事件契约，补齐 Schema，并在 interpreter 与持久化边界做显式映射；旧事件必须保留原字节与原语义，先盘点已写数据，再确定按版本读取或一次性兼容规则，不能直接重写哈希链。
+CR-06 的代码/文档差异已核对到具体字段：C10 的 `run.state_changed` 覆盖启动与取消状态变化；C10 要求节点事件含 `node_id`、`iteration_key`、`attempt`，timer 事件含 `kind`，signal 使用 `name`。已实现新写入事件映射和 schema_version=1 payload，补了对应 JSON Schema；`DecodeRunEvent` 同时读取新格式与旧格式，历史行不改写。新增 `ReadRunEvents` 与 `ReplayRun` 提供按 tenant/run 读取和纯函数状态重放入口。迁移 0008 为旧行设置版本 0，新行写版本 1；哈希仍按 CR-20 原字段计算，未改变历史哈希。FlowVersion resolver 已实现并接入 runtime；真实数据库 resolver 集成与端到端恢复联合验收、Schema payload CI 校验仍未完成。
 
-CR-07 已有的底层依据是 `cp.tenants` 有 `active/suspended/deleted` 状态，且平台管理员可读全表；A1 要求按租户加权轮转，AGENTS/C15 只允许 `ClaimTasks` 执行跨租户工作表领取。推荐平台层只从租户注册表取得候选 tenant ID，再为每个 tenant 构造 `ExecContext`，timer/outbox/signal/workflow 查询始终按 tenant_id 并受 RLS 保护。多副本之间如何共享公平轮转位置、租户权重由何处配置，仍需随裁决明确；不得借此给 `wf.*` 增加新的跨租户扫描。
+CR-07 的原始冲突是 A1 要求按租户加权轮转，而 AGENTS.md 第 8 条只显式豁免 ClaimTasks。P0-CR-10 已按 A5 裁决并同步护栏：platform scheduler 只能读取 cp.tenants 的 tenant_id/status/scheduler_weight/scheduler_current_weight；timer、outbox、signal、Run、event 等业务查询仍逐租户并受 RLS 保护。smooth weighted round-robin 状态随 cp.tenants 行持久化，选择器、权重迁移、wait/signal/timer/outbox worker 与 bald 生命周期接线已实现；多副本 PG 验收未运行。
 
 ### B3 SRS 对照
 
 | B1 SRS / A1 P0 项 | 当前证据 | 状态 |
 |---|---|---|
 | FR-WF-02 DSL 发布静态校验 | `internal/workflow/dsl/check_test.go`、`internal/workflow/engine/compile_test.go` | 已有实现与样例测试；尚未对照完整 D4 校验用例集 |
-| FR-WF-03 纯函数解释器 | internal/workflow/interpreter 无 IO；TestReplayIsByteDeterministic 与 FuzzReplayIsByteDeterministic | fuzz 针对 demo flow 的合法事件路径，检查分支、时间变化、重放输出一致和输入不变（本次 3 秒运行 312,442 次）。这不是任意事件序列的全状态机属性证明；生产持久事件的解码/回放仍因 P0-CR-06 未完成 |
-| FR-WF-04 状态与后续任务/定时器/outbox 同事务 | `ApplyTransition`、`ApplyTaskTransition`；PG16 回滚、断连与竞争集成测试 | 应用命令原子性已证；outbox 后续发布具备事务锁和至少一次重试；完整 worker 执行循环及事务内重算未证 |
+| FR-WF-03 纯函数解释器 | internal/workflow/interpreter 无 IO；TestReplayIsByteDeterministic、FuzzReplayIsByteDeterministic、DecodeRunEvent 与 ReplayPersisted | fuzz 针对 demo flow 的合法事件路径，检查分支、时间变化、重放输出一致和输入不变（此前 3 秒运行 312,442 次）。持久事件解码与纯函数重放入口已实现；哈希验证、生产 FlowVersion 加载和完整崩溃恢复验收未完成 |
+| FR-WF-04 状态与后续任务/定时器/outbox 同事务 | StartRun、ApplyTransition、ApplyTaskTransition；PG16 Run 启动、任务提交、回滚、断连与竞争集成测试 | Run 初始身份快照、首事件和首个任务原子提交已证；timer/signal 事务推进已证；worker 故障接管与事务冲突重算未证 |
 | FR-WF-05 任务租约、心跳、过期接管 | `task_lease.go`；PG16 竞争、续租 fencing、过期重领测试 | 已证 |
-| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | 表结构与 Interpreter 命令存在；ReceiveSignal 租户内幂等写入；timer 到期领取/回调/标记具备逐租户事务原语；outbox 逐租户发布可重试；缺 timer 到解释器状态推进、signal 匹配消费、重启后的事件恢复 | 未完成 |
-| P0.5 / NFR-PERF-02 崩溃注入、100k Run、调度 P95 | 当前无 workflow benchmark/load harness；已有断连事务测试，不等同进程崩溃与规模测量 | 未完成 |
+| FR-WF-08 wait 时间/信号持久化并在重启后恢复 | ProcessDueTimerTransitions 与 ProcessPendingSignals 按租户锁定 Run，校验快照序号，使用注入的 FlowResolver 推进解释器，并在同一事务写事件、命令和快照；JetStreamOutboxPublisher 用稳定消息 ID 同步等待 JetStream 确认；PG16 核心事务用例覆盖成功、回滚重试、C10 事件版本、哈希链与租户隔离 | 租户内闭环与 bald worker 生命周期已接入；scheduler/resolver 的新集成测试因未配置 LANTAI_TEST_DB_DSN 尚未执行；普通任务执行、整进程重启接管和规模测量未完成 |
+| P0.5 / NFR-PERF-02 崩溃注入、100k Run、调度 P95 | 新增 test/chaos/workflow_load.sql，PG16 三轮创建/领取 100k Run/Task，准确领取率 100%，Claim batch P95 中位数 36.185ms；原语级 timer/outbox 子进程崩溃测试已过 | 部分完成；不含完整 transition 与调度器，不代表 NFR-PERF-02；普通 task worker 故障恢复未完成 |
 
-因此本阶段完成的是事务与任务租约纵向切片。B3 的完整验收还需要补齐 wait/signal/timer/outbox 执行循环、故障接管、规模测试，以及 D3/D4/D5 对应的可执行方案和数据；不能将单次 `make test-integration` 通过外推为这些项目已通过。
+因此本阶段已完成事务、任务租约、Run 启动和 wait/signal/timer/outbox 执行纵向切片，并打通普通 capability task 的测试执行路径。B3 的完整验收还需要接入生产 Broker、完整进程故障接管、端到端规模测试，以及 D3/D4/D5 对应的可执行方案和数据；不能将单次 make test-integration 通过外推为这些项目已通过。
 
-B3 下一阶段应先解决 P0-CR-01、P0-CR-06 与 P0-CR-07，再把 `ProcessDueTimers` 接到已裁决的解释器事件和 Run 事务，补齐 signal 匹配/消费、回放入口及平台公平调度闭环；outbox 发布和 timer 到期领取原语已有租户内实现。随后用 PG16 故障注入验收完整执行循环。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。飞书事实表必须在 P0.9 前核验。G2 另需规模数据、沙箱冷启动和出站代理数据。
+P0-CR-13 已按 A1 裁决并实现：`wf.runs.execution_context` 保存不可变 Run 身份快照，历史 Run 保持 NULL 并在 Broker 前 fail-closed，节点字段按任务派生。下一步实现并装配具备策略、预算账本、Schema、限流、幂等和审计的 C6 Broker，并补齐 Run 创建入口；随后完成 capability worker 进程崩溃接管和完整 transition 负载。G1 仍须逐项证明：proto、DSL 合法/非法样例一致性、场景 A 四个能力、OpenAPI 校验与 mock、事件 Schema 与样例。P0.6/P0.7/P0.9 的生产沙箱、Deno 示例和飞书端到端也尚未完成。G2 需完整调度、沙箱冷启动、出站代理数据及相应决策记录。
+
+2026-12-15 追加验收：迁移 0008 `wf_run_event_schema_version` 已应用至 PostgreSQL 16.16 测试库。`make test`、`make test-integration`（PG16）通过；`make lint build tenant-isolation-check capability-lint` 通过，tenant-check 仅提示既有 `ClaimTasks` 白名单例外，capability-lint 仍提示既有 `contract.revert_status.v2` 无补偿警告。C10 事件写入/读取字段和 generated SQLC 文件同步；独立审阅确认旧行默认版本 0、CR-20 哈希输入不变、`ReadRunEvents` 读取版本列，未发现具体阻断问题。
+
+2026-12-15 追加执行闭环：新增 `ProcessDueTimerTransitions` 和 `ProcessPendingSignals`，Run 行与待处理 timer/signal 行在事务内锁定；事件由解释器按锁定快照的下一序号生成，使用 Run 固定的 FlowName/FlowVersion 经注入 resolver 解析；timer 标记、signal 消费、命令、C10 事件和 Run 快照在同一事务提交。PG16 集成测试验证 timer/signal 各自推进到终态、resolver 暂时失败会回滚领取且可重试、事件版本为 1、其它租户的 timer/signal 保持待处理。已有 timer 与 outbox 子进程崩溃测试覆盖数据库事务释放后的重试。
+
+2026-12-15 追加服务启动验收：新增 `appspec.json` 与 bald 生成的 workflow-engine 入口/装配代码；`bald gen verify` 报告 15 个生成文件与 spec 同步，`bald convention check --fail-on-findings` 为 0 findings。构建后通过 gRPC health probe 得到 SERVING，收到 SIGTERM 后进程正常退出（0）；gRPC 请求日志可见。此服务目前只装配 gRPC server、健康和审计中间件，没有注册 workflow worker，也没有 tenant registration/scheduler。
+
+2026-12-15 阶段收尾门禁（P0-CR-09 后及本轮 replay/resolver 改动后）：用户批准 bootstrap 生成树按需接入 bald 能力；全仓 race、PG16 集成、structure/dep/tenant/capability 检查、lint/build、bald 生成校验与 convention 检查通过。尚未接入 worker 的改动没有服务级运行验收。tenant-check 提示为既有 `ClaimTasks` 白名单说明；capability-lint 保留既有 `contract.revert_status.v2` 无补偿警告。
+
+2026-12-15 继续推进：platform.NewWorkflowFlowResolver 已装配到 workflow runtime component，按 ExecContext tenant/workspace 和 Run 固定的 flow name/version 读取 cp.flow_versions，再经 CEL DSL 校验和 engine Compile；真实数据库 resolver 集成验证尚未运行。ReadRunEvents 检查连续 seq、prev_hash 链接与新格式 hash。新事件 hash 按 PostgreSQL jsonb 存储文本重算；历史 schema_version=0 的 payload 原字节未保留，只能检查 seq、prev_hash 链接和 hash 长度，不能声称重验旧 payload 哈希。另增共享加权租户选择器、迁移和 bald worker 生命周期组件；普通任务执行及 PG scheduler 集成测试仍未完成。
+
+2026-12-16 P0.6/P0.8 原型推进：internal/sandbox/manager 新增基于 ExecContext 的租户归属、可信 ScanVerifier 校验、DenyAll 零值默认和资源默认/上限；未通过扫描、跨租户销毁、缺出站白名单均会在触达后端前拒绝。internal/sandbox/egressproxy 新增 CONNECT HTTPS 代理：每次调用校验 host-issued bearer、节点级 ExecContext 与其期限，精确比对租户/插件策略主机和端口；TLS 在代理终止后再以原 host 校验证书连接已锁定的公网 IP；阻断私网、环回、链路本地、共享地址、文档地址、转换地址、Azure 168.63.129.16 和其它特殊用途地址；请求/响应体限制、响应速率限制和拒绝优先审计均有实现。真实本地 HTTPS 上游集成测试通过，覆盖成功转发、代理凭证不泄漏、响应限制及审计；package race tests、lint、dep-check、structure-check 通过。
+
+在临时 Ubuntu 24.04 ARM64 特权容器安装并校验官方 runsc release-20261207.4。先前使用 runsc -ignore-cgroups -network=none do 执行最小命令 10 次，观测 14–39ms、中位数 22ms，并确认沙箱内直连公网 IP 被拒绝。本轮新增 internal/sandbox/gvisor OCI 后端：按 tenant+instance 摘要隔离 bundle/runtime ID，生成只读 rootfs、独立 mount/pid/ipc/uts/network namespace、受限 /tmp tmpfs、RLIMIT_NOFILE 与 CPU/内存/PID OCI 配额，默认 deny-all；proxy-only 未配置代理网络 namespace 时 fail-closed；启动失败会删除 runtime 和 bundle。普通单测验证配置与回收；带 gvisor_integration 的真实 OCI lifecycle 测试在 Ubuntu 24.04 ARM64、runsc release-20261207.4 上通过 create/start/kill/delete，create+start 为 13.22ms。OrbStack 容器的 cgroup 委派不允许 runsc 管理 cgroup，因此 lifecycle 通过 -ignore-cgroups 运行，CPU/内存/PID 配额仅验证了配置内容，未证明内核实际执行资源限制；该数值也不是冷启动完整指标。真实 manager bald 装配、预热池、租户隔离压力与 Deno Code Node 仍缺，P0.6/P0.7 未完成。P0.8 的 bald 服务装配与策略/凭证存储、DLP、完整阻断矩阵仍未完成。
+
+2026-12-16 P0.5 部分负载结果：增加 make workflow-load-test 与 test/chaos/workflow_load.sql。在一次性 PG16 tmpfs 容器中三轮创建并领取 100,000 Run/Task，每轮均确认 100,000 条恰好被领取且事务回滚；1000 条批次 Claim P95 中位数 36.185ms，吞吐估算中位数 40,052.1 tasks/s。测试报告 docs/p0-load-report.md 记录环境、算法及边界。只验证数据库 Claim 查询，不能作为完整调度 P95 或 worker 端到端正确率。
+
+2026-12-16 更新验收状态：在独立 PostgreSQL 16 测试容器与 JetStream 容器上，执行 `make test-integration` 通过；覆盖新增 resolver 固定版本/RLS 和 JetStream 稳定消息 ID 去重。全仓 `make test`（race）、`make lint`、`make build`、`make structure-check dep-check tenant-isolation-check capability-lint` 与 `make bald-gen-check` 通过。tenant-check 提示 ClaimTasks 与 scheduler cp.tenants 调度元数据查询白名单；capability-lint 仍提示既有 `contract.revert_status.v2` 缺少 compensate。
+
+此前版本的 P0.8 记录只描述了早期 CONNECT 透传草案，已被上方 2026-12-16 的 TLS 终止代理实现与实测结果取代。当前仍缺服务装配、长期凭证/策略存储、DLP、完整阻断矩阵及生产 OCI 沙箱接线。
+
+2026-12-16 P0-CR-13 决议与实现：按 A1 §5.3 在 `wf.runs.execution_context` 持久化完整 Run 级上下文（含初始 BudgetLease）；迁移 0011 对历史 Run 保留 NULL，任务执行器遇到缺失/不完整/与行身份不符的快照时在 Broker 前拒绝。快照更新由触发器禁止；NodeID/Attempt 从当前任务派生，worker 的 TraceID/PolicyVer/DataClass 不再覆盖 Run 身份。PG16 `make test-integration`、execctx 与 engine 单测通过。预算实时扣减归 Broker 权威账本，快照只保留初始额度。Run 创建入口已补齐；生产 Broker 与 API 触发接线仍未完成。
+
+2026-12-16 P0.9 前置适配器切片：按 A1 §10.4 将官方渠道逻辑放在 TypeScript SDK，而非 Go channel/feishu。新增纯函数 webhook 校验器，支持 URL challenge、event v2 envelope、Encrypt Key 签名验证、AES-CBC 解密与 JSON framing 提取、token 校验和 body 限制；消息转换支持文本、单聊/群聊、@bot、文件 key 与事件时间。事件验签失败 fail-closed。Deno 测试覆盖明文/加密 challenge、签名事件、错误 token、错误签名、畸形 JSON/时间、文本/文件消息映射和超限输入。Processor/去重/outbox、gateway-to-Plugin Host 接线、飞书消息标准化、文件下载、卡片 Signal、真实应用联调尚未完成；飞书测试应用凭证仍未配置。
+
+2026-12-16 G2 工作流后端裁决：100k 完整负载正确性、C10 哈希链与快照回放均通过，但最佳突发配置（32 worker、scheduler reservation 1024）仅 1,220.3 tasks/s、调度 P95 3.585s；未达 3,000 tasks/s 与 200ms。reservation 256 为 1,169.1 tasks/s、P95 3.957s，确认仅降低调度锁频次不足以解决完整事务热路径。按 A1 §7.8 与用户授权按总体设计决策，D4 选用 Temporal 作为后续执行后端、D5 Workflow Port 升为强制边界，DSL/Interpreter/设计器契约保留。完整 G2 仍未通过：gVisor cgroup 资源效果、冷启动/预热与完整 Egress 阻断矩阵缺证；Temporal adapter 与部署恢复演练列入 P1。证据及取舍见 docs/changes/P0-G2-workflow-backend.md。
+
+2026-12-16 P0 收尾增量：Feishu Encrypt Key 解包改为按明文帧偏移 16 的大端长度字段提取 JSON，避免随机前缀中的花括号影响边界；新增前缀含花括号的回归测试。gVisor 后端拒绝同租户同实例 ID 的重复创建，防止覆盖现有 bundle；runtime create 失败时尽力删除部分 runtime，并始终清理 bundle。`make test-deno`（含 Go Deno Host 集成）、gVisor/manager/egressproxy race 单测与 `make test-gvisor-containers` 通过；本次 runsc create+start 为 18.513ms。该生命周期运行不证明 cgroup 配额实际执行，也不包含预热命中额外开销；cgroup 执行、预热池、沙箱服务装配、完整 Egress 阻断矩阵和真实飞书链路仍未验收。

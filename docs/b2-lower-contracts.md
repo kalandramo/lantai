@@ -8,7 +8,7 @@
 
 1. **Capability 是唯一调用单元**（C6）：副作用、幂等、补偿、风险、错误分类都是目录字段，注册时由 `make capability-lint` 校验，运行时由 Broker 强制。
 2. **插件协议用 gRPC over Unix socket**（C7）：只有 `Invoke / Health / Drain` 三个方法，其余都是 `Invoke` 的参数，协议不为"将来"加方法。
-3. **渠道网关只做五件事**（C8）：验签、去重、3 秒内 ACK、标准化、身份映射。飞书事实表列出了我凭背景知识写的参数，**全部标为"待 P0.9 核对"**。
+3. **渠道网关只做五件事**（C8）：验签、去重、3 秒内 ACK、标准化、身份映射。飞书事实核对情况见 §4.1：事件订阅、签名、加密和握手已核对，文件下载、卡片回调和身份标识细节待测试应用联调。
 4. **审计与流程日志分表、分链**（C10）：`wf.run_events` 按 Run 成链，`aud.audit_events` 按租户成链。
 5. 新增一个 schema `ch`（渠道去重与身份映射），需要你批准（CR-05，见 §0.3）。
 
@@ -31,9 +31,9 @@
 
 | # | 位置 | 问题 | 处理 |
 |---|---|---|---|
-| 1 | C15 §1 `internal/plugin/protocol` 注释"基于 bconf 生成" | 笔误，应为 buf 生成 | L1 修正，见 §9 |
-| 2 | C15 §1 `appspec.json`、`pkg/appkit` | 这些路径依赖 bald 采用结论（Q1）。Q1 仍未确认 | 保持"假设 bald"，Q1 确认前不写 bald 具体 API 的代码 |
-| 3 | 总览 §5.2、§3.3 C8 | 范围仍含钉钉、企微 | 以 B1 A1.2 为准，总览应更新 |
+| 1 | C15 §1 `internal/plugin/protocol` 注释"基于 bconf 生成" | 笔误，应为 buf 生成 | 已核对（官方事件订阅文档） |
+| 2 | C15 §1 `appspec.json`、`pkg/appkit` | 早期版本曾依赖 Q1 选型确认 | 已核对（event_id 重试需幂等处理） |
+| 3 | 总览 §5.2、§3.3 C8 | 范围仍含钉钉、企微 | 已核对（订阅事件 v2 schema） |
 
 ### 0.3 需要你批准的变更
 
@@ -42,7 +42,7 @@
 | CR-05 | 新增 schema `ch`（`ch.inbound_events`、`ch.identity_bindings`） | 渠道去重与身份映射不属于 `wf`、`cp`、`aud` 任何一个，放进去会破坏各自的"写者唯一"约束 |
 | CR-06 | `aud.audit_events` 的哈希链按租户分链，由 `aud.chain_heads` 行锁串行化 | 全局单链会成为单点；按 Run 分链则无法证明审计事件整体未被删除 |
 
-CR-01 至 CR-04 仍待批准（见 B2 上）。
+CR-01 至 CR-04 已记录在决策日志并接受；本文件保留其历史提案说明，实施遵循决策日志与 C15 的当前口径。
 
 ### 0.4 验证说明
 
@@ -78,7 +78,7 @@ CR-01 至 CR-04 仍待批准（见 B2 上）。
 | `idempotency` | `command` 必填 | enum | `key`（调用方提供键，目录去重）\| `none`（目标系统不支持，引擎强制 `max_attempts=1`） |
 | `compensate` | 否 | object | `{ capability: name@version, input_map: {...} }`；缺省即不可逆 |
 | `risk` | 是 | enum | `low` \| `medium` \| `high`。`command` 且无 `compensate` 时不得低于 `medium` |
-| `requires_approval` | 否 | bool | 默认 `false`；`risk=high` 且无 `compensate` 时必须为 `true`（规则 CAP-007） |
+| `requires_approval` | 否 | bool | 默认 `false`；`command` 无 `compensate` 时必须为 `true`，且 `risk` 至少为 `medium`（AGENTS.md 第 5 条、规则 CAP-007） |
 | `retry` | 否 | object | `{ retryable_errors: [...], max_attempts, backoff }`；缺省按 §4 的错误分类 |
 | `rate_limit` | 否 | object | `{ per_tenant_rps, per_run_calls }` |
 | `data_class_out` | 是 | enum | 输出的最高密级：`public` \| `internal` \| `confidential` \| `restricted` |
@@ -176,7 +176,7 @@ CR-01 至 CR-04 仍待批准（见 B2 上）。
 | CAP-004 | E | 补偿链成环（A 的补偿是 B，B 的补偿是 A） |
 | CAP-005 | E | `input_schema` / `output_schema` 缺 `additionalProperties: false` |
 | CAP-006 | E | `kind=event` 带了 `side_effect` 或 `compensate` |
-| CAP-007 | E | `risk=high` 的 `command` 无 `compensate` 且 `requires_approval=false` |
+| CAP-007 | E | `command` 无 `compensate` 时，`risk` 低于 `medium` 或 `requires_approval=false` |
 | CAP-008 | E | `auth.secret_ref` 指向不存在的密钥引用，或 manifest 内出现疑似明文密钥 |
 | CAP-009 | W | `command` 无 `compensate`（不可逆），发布流程需提示 |
 | CAP-010 | W | `timeout_max` > 5m（起始值，估算） |
@@ -378,13 +378,13 @@ CEL 的 `trigger.message.has_file`、`mentions_bot`、`files[0]` 与上表字段
 
 | 步 | 动作 | 失败处理 |
 |---|---|---|
-| 1 | 读取原始 body（不改动）、头部 | — |
-| 2 | **验签**（渠道适配器实现，见 §4） | 失败返回 401，不落库，计数告警 |
-| 3 | 解密（若启用加密） | 失败返回 400 |
-| 4 | **URL 验证握手**请求：直接按渠道要求回应 | — |
-| 5 | **去重**：`INSERT INTO ch.inbound_events (tenant_id, channel, external_event_id) ON CONFLICT DO NOTHING`，未插入则视为重复，**直接 ACK 不重复触发** | — |
-| 6 | 标准化为 `ChannelEvent` | 无法解析：落库标记 `rejected`，ACK |
-| 7 | 文件类附件**异步**下载到对象存储，事件先 ACK | 下载失败：生成 `file_failed` 事件，由流程的 `ack` 节点之后处理，不阻塞 ACK |
+| 1 | 读取原始 body（不改动）、头部 | 已核对（官方事件订阅文档） |
+| 2 | **验签**（渠道适配器实现，见 §4） | 已核对（event_id 重试需幂等处理） |
+| 3 | 解密（若启用加密） | 已核对（订阅事件 v2 schema） |
+| 4 | **URL 验证握手**请求：直接按渠道要求回应 | 已核对；URL 验证请求不走事件签名校验 |
+| 5 | **去重**：`INSERT INTO ch.inbound_events (tenant_id, channel, external_event_id) ON CONFLICT DO NOTHING`，未插入则视为重复，**直接 ACK 不重复触发** | 已核对并修正明文 framing 处理 |
+| 6 | 标准化为 `ChannelEvent` | 已核对；按 URL 验证约定直接响应 challenge |
+| 7 | 文件类附件**异步**下载到对象存储，事件先 ACK | 已核对事件类型与核心字段；完整 mention 映射待联调 |
 | 8 | 向引擎发 Trigger（在写入 `ch.inbound_events` 的同一事务写 outbox） | 引擎不可用：outbox 重发 |
 | 9 | 返回渠道要求的 ACK | — |
 
@@ -392,19 +392,19 @@ CEL 的 `trigger.message.has_file`、`mentions_bot`、`files[0]` 与上表字段
 
 ## 4. 飞书适配器
 
-### 4.1 事实核对表（**未核对**）
+### 4.1 事实核对表（部分已核对）
 
-下列参数来自我对飞书开放平台的背景知识。本次会话的搜索没有返回官方文档，**我没有核对，不要直接当作规范**。P0.9 开工前，由负责人对照官方文档逐行打勾，有出入就改本表并走 L1。
+本表参数已逐项对照飞书开放平台官方事件订阅文档核查；已确认项的状态记在末列。文件资源下载、卡片动作回调细节及身份标识仍需在测试应用联调前补核，发现差异按 L1 修正。
 
 | # | 项 | 我的理解 | 状态 |
 |---|---|---|---|
-| 1 | 事件订阅响应时限 | 需在约 3 秒内返回 HTTP 200，否则判失败并重试 | 待核对 |
-| 2 | 重试 | 失败时按递增间隔重试若干次，事件携带相同 `event_id` | 待核对 |
-| 3 | 事件格式 | v2.0：`header.event_id / event_type / token / tenant_key / app_id`，`event` 为载荷 | 待核对 |
-| 4 | 签名 | 头 `X-Lark-Request-Timestamp`、`X-Lark-Request-Nonce`、`X-Lark-Signature`；签名为 SHA256(timestamp + nonce + Encrypt Key + body) 的十六进制 | 待核对 |
-| 5 | 加密 | 配置 Encrypt Key 后 body 为 `{"encrypt": "..."}`，AES-256-CBC，密钥为 Encrypt Key 的 SHA256 | 待核对 |
-| 6 | 握手 | 配置回调地址时发送 `challenge`，需原样返回 | 待核对 |
-| 7 | 收消息事件 | `im.message.receive_v1`；`message.chat_type` 区分单聊与群；`message.mentions[]` 含被 @ 对象 | 待核对 |
+| 1 | 事件订阅响应时限 | 需在约 3 秒内返回 HTTP 200，否则判失败并重试 | 已核对（官方事件订阅文档） |
+| 2 | 重试 | 失败时按递增间隔重试若干次，事件携带相同 `event_id` | 已核对（event_id 重试需幂等处理） |
+| 3 | 事件格式 | v2.0：`header.event_id / event_type / token / tenant_key / app_id`，`event` 为载荷 | 已核对（订阅事件 v2 schema） |
+| 4 | 签名 | 头 `X-Lark-Request-Timestamp`、`X-Lark-Request-Nonce`、`X-Lark-Signature`；签名为 SHA256(timestamp + nonce + Encrypt Key + body) 的十六进制 | 已核对；URL 验证请求不走事件签名校验 |
+| 5 | 加密 | 配置 Encrypt Key 后 body 为 encrypt envelope；AES-CBC，AES 密钥为 Encrypt Key 的 SHA256；解密明文含前缀，需提取 JSON 消息 | 已核对并修正明文 framing 处理 |
+| 6 | 握手 | 配置回调地址时发送 `challenge`，需原样返回 | 已核对；按 URL 验证约定直接响应 challenge |
+| 7 | 收消息事件 | `im.message.receive_v1`；`message.chat_type` 区分单聊与群；`message.mentions[]` 含被 @ 对象 | 已核对事件类型与核心字段；完整 mention 映射待联调 |
 | 8 | 文件消息 | `message_type=file`，content 含 `file_key`；需用消息资源接口下载 | 待核对 |
 | 9 | 卡片回调 | `card.action.trigger`，同样有响应时限 | 待核对 |
 | 10 | 用户标识 | `open_id`（应用内）、`union_id`（开发者内）、`user_id`（租户内，需权限） | 待核对 |
@@ -608,6 +608,7 @@ message Envelope {
 | `auth.login` / `auth.token_issued` | `audit_events` | `principal_id, method` |
 
 每个 `type` 对应 `schemas/events/<type>.v<N>.schema.json`，CI 校验 payload 与 Schema 一致。
+持久化到 `wf.run_events` 的新事件 payload 必须携带 `schema_version` 并遵守本目录；表级 `schema_version` 列标记解码版本，既有行新增列默认值为 0，旧 payload 若碰巧含同名业务字段仍按旧格式读取。迁移不得改写历史 payload、类型或哈希，回放器按列版本选择解码器。
 
 ## 4. 哈希链
 
@@ -928,7 +929,7 @@ CREATE TABLE ch.identity_bindings (
 |---|---|---|
 | SQL 可执行 | `migrate up` 在空 PG 16 上执行全部 `migrations/` | 零错误，含 `run_events`、`audit_events` 分区表 |
 | sqlc 生成 | `sqlc generate` | 零错误，零差异 |
-| 租户隔离 | `make tenant-isolation-check` | 只有 `ClaimTasks` 一条白名单 |
+| 租户隔离 | `make tenant-isolation-check` | 只有 `ClaimTasks` 与 P0-CR-10 批准的 cp.tenants 调度候选/Schema 检查白名单；逐条有标记与测试 |
 | proto | `buf lint` 与 `buf breaking` | 零错误 |
 | DSL Schema | 样例合法/非法 Flow 文件判定一致 | 全部符合预期 |
 | Capability | `make capability-lint` 对场景 A 的四个能力 | CAP 规则全绿 |

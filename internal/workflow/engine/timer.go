@@ -21,8 +21,8 @@ var (
 const maxDueTimerBatch = 100
 
 // DueTimer is one tenant-scoped timer locked for firing. FireAt is its
-// persisted logical deadline; ProcessDueTimers records completion after the
-// callback succeeds, in the same transaction.
+// persisted logical deadline; ProcessDueTimers records completion and runs the
+// callback in the same transaction.
 type DueTimer struct {
 	TimerID      string
 	RunID        string
@@ -38,9 +38,10 @@ type DueTimer struct {
 type TimerFirer func(context.Context, pgx.Tx, DueTimer) error
 
 // ProcessDueTimers fires due timers for the tenant in ExecContext. Row locks
-// divide work among workers, and the callback runs in the same transaction as
-// marking each timer fired so transition state cannot be separated from timer
-// consumption. Timer batches are bounded to limit lock duration.
+// divide work among workers. Each timer is marked fired before its callback so
+// an interpreter transition may cancel/delete that same timer; the marker and
+// callback writes commit or roll back together. Timer batches are bounded to
+// limit lock duration.
 func ProcessDueTimers(ctx context.Context, db TransactionSource, fire TimerFirer, batch int32) (int, error) {
 	if batch < 1 || batch > maxDueTimerBatch {
 		return 0, ErrInvalidTimerBatch
@@ -74,9 +75,6 @@ func ProcessDueTimers(ctx context.Context, db TransactionSource, fire TimerFirer
 				NodeID: row.NodeID, IterationKey: row.IterationKey, Kind: row.Kind,
 				FireAt: row.FireAt.Time,
 			}
-			if err := fire(opCtx, tx, timer); err != nil {
-				return fmt.Errorf("fire timer %s: %w", timer.TimerID, err)
-			}
 			rows, err := q.MarkTimerFired(opCtx, store.MarkTimerFiredParams{
 				TenantID: tenantID, TimerID: row.TimerID,
 			})
@@ -85,6 +83,9 @@ func ProcessDueTimers(ctx context.Context, db TransactionSource, fire TimerFirer
 			}
 			if rows != 1 {
 				return ErrTimerNotPending
+			}
+			if err := fire(opCtx, tx, timer); err != nil {
+				return fmt.Errorf("fire timer %s: %w", timer.TimerID, err)
 			}
 			count++
 		}

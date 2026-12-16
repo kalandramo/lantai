@@ -23,8 +23,10 @@
 6. `loop` 必须有 `max_iterations`（≤100），`map` 必须有 `max_items`（≤1000）和 `max_concurrency`（≤50）。
 7. 需要租户、预算、策略信息的函数，参数只能是 `context.Context`，内部调用
    `execctx.FromContext`，不准单独传 `tenantID string` 之类的参数。
-8. 任何数据库查询必须带 `tenant_id` 条件。唯一例外是任务领取（`ClaimTasks`），
-   必须在查询上方写注释 `-- tenant-isolation: cross-tenant-by-design` 才能通过检查。
+8. 任何业务数据查询必须带 `tenant_id` 条件。有限的平台级例外是任务领取（`ClaimTasks`）
+   和 workflow scheduler 对 cp.tenants 租户调度元数据及行内轮转状态的读取；例外查询必须在查询上方写
+   `-- tenant-isolation: cross-tenant-by-design`，且只能读取调度所需字段，不得读取租户业务数据。
+   scheduler 例外限于 internal/platform 的 scheduler repository 对 cp.tenants 活跃候选与行内调度权重列的读取；所有 Run、task、timer、signal、event、outbox 查询仍须逐租户过滤并受 RLS 保护。
 9. 沙箱新建实例的网络策略默认必须是 `DenyAll`。未经扫描通过（`scan_status=passed`）
    的插件包不能进入 `active` 状态。
 10. `human_task` 的 `on_timeout.action` 枚举只能是 `escalate`、`reject`、`manual`，不能是 `approve`。

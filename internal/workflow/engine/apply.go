@@ -41,6 +41,8 @@ var (
 	ErrBadID = errors.New("engine: id 不是合法 uuid")
 	// ErrBadAttempt 表示 attempt 超出 wf.*.attempt 列（int4）的可表示范围。
 	ErrBadAttempt = errors.New("engine: attempt 超出 int32 范围")
+	// ErrBadSchemaVersion 表示事件版本超出数据库 smallint 的范围。
+	ErrBadSchemaVersion = errors.New("engine: event schema version 超出 smallint 范围")
 )
 
 // queueCapability 是能力调用的任务队列名。
@@ -285,6 +287,9 @@ func (a *Applier) appendEvent(
 	tenantID, runID pgtype.UUID,
 	c *interpreter.AppendRunEvent,
 ) error {
+	if c.SchemaVersion < 0 || c.SchemaVersion > math.MaxInt16 {
+		return ErrBadSchemaVersion
+	}
 	prev, err := a.q.LastRunEventHash(ctx, store.LastRunEventHashParams{
 		TenantID: tenantID,
 		RunID:    runID,
@@ -297,15 +302,26 @@ func (a *Applier) appendEvent(
 	}
 
 	payload := orEmptyJSON(c.Payload)
+	canonicalPayload, err := a.q.CanonicalRunEventPayload(ctx, store.CanonicalRunEventPayloadParams{
+		TenantID: tenantID, RunID: runID, Payload: payload,
+	})
+	if err != nil {
+		return err
+	}
+	eventType := c.EventType
+	if eventType == "" {
+		eventType = string(c.EventKind) // 历史/手工命令仍保持原格式
+	}
 	return a.q.InsertRunEvent(ctx, store.InsertRunEventParams{
-		TenantID:  tenantID,
-		RunID:     runID,
-		Seq:       c.Seq,
-		CreatedAt: ts(c.OccurredAt),
-		Type:      string(c.EventKind),
-		Payload:   payload,
-		PrevHash:  prev,
-		Hash:      chainHash(prev, c.Seq, string(c.EventKind), payload),
+		TenantID:      tenantID,
+		RunID:         runID,
+		Seq:           c.Seq,
+		CreatedAt:     ts(c.OccurredAt),
+		Type:          eventType,
+		SchemaVersion: int16(c.SchemaVersion),
+		Payload:       payload,
+		PrevHash:      prev,
+		Hash:          chainHash(prev, c.Seq, eventType, []byte(canonicalPayload)),
 	})
 }
 

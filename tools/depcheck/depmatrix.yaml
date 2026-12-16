@@ -55,6 +55,11 @@ domains:
   platform:
     # platform 是装配粘合层，唯一允许依赖所有业务域的包
     allow: ["*"]
+  apiserver:
+    allow: []
+  bootstrap:
+    # bald 生成目录：允许 platform 组件装配 API 与 external_constraints 指定的 bald 包。
+    allow: ["platform"]
 
 # execctx 永远隐式放行，不在此列；它是全仓基石。
 implicit_allow: ["execctx"]
@@ -66,3 +71,8 @@ external_constraints:
     prefix: "github.com/kalandramo/bald/"
     allow:
       - "github.com/kalandramo/bald/pkg/contextx"
+  bootstrap:
+    prefix: "github.com/kalandramo/bald/"
+    # 用户 A5 决议：仅 bald 生成器拥有的 bootstrap 树可按需使用任意 bald 能力。
+    # 业务域的 bald 导入仍由各自规则禁止/限定。
+    allow_all: true

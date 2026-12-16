@@ -22,7 +22,7 @@ UPDATE wf.tasks t
     ORDER BY st.run_at
     LIMIT $4
     FOR UPDATE SKIP LOCKED)
-RETURNING t.task_id, t.tenant_id, t.run_id, t.node_id, t.iteration_key, t.attempt, t.payload, t.lease_until
+RETURNING t.task_id, t.tenant_id, t.run_id, t.node_id, t.iteration_key, t.attempt, t.payload, t.lease_until, t.run_at
 `
 
 type ClaimTasksParams struct {
@@ -41,6 +41,7 @@ type ClaimTasksRow struct {
 	Attempt      int32              `json:"attempt"`
 	Payload      []byte             `json:"payload"`
 	LeaseUntil   pgtype.Timestamptz `json:"lease_until"`
+	RunAt        pgtype.Timestamptz `json:"run_at"`
 }
 
 // tenant-isolation: cross-tenant-by-design
@@ -67,6 +68,79 @@ func (q *Queries) ClaimTasks(ctx context.Context, arg ClaimTasksParams) ([]Claim
 			&i.Attempt,
 			&i.Payload,
 			&i.LeaseUntil,
+			&i.RunAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimTenantTasks = `-- name: ClaimTenantTasks :many
+UPDATE wf.tasks t
+   SET lease_owner = $1, lease_until = clock_timestamp() + $2::interval
+ WHERE t.tenant_id = $3
+   AND t.task_id IN (
+     SELECT st.task_id FROM wf.tasks st
+      WHERE st.tenant_id = $3
+        AND st.queue = $4
+        AND st.run_at <= clock_timestamp()
+        AND (st.lease_owner IS NULL OR st.lease_until < clock_timestamp())
+      ORDER BY st.run_at, st.task_id
+      LIMIT $5
+      FOR UPDATE SKIP LOCKED)
+RETURNING t.task_id, t.tenant_id, t.run_id, t.node_id, t.iteration_key, t.attempt, t.payload, t.lease_until, t.run_at
+`
+
+type ClaimTenantTasksParams struct {
+	Worker   pgtype.Text     `json:"worker"`
+	Lease    pgtype.Interval `json:"lease"`
+	TenantID pgtype.UUID     `json:"tenant_id"`
+	Queue    string          `json:"queue"`
+	Batch    int32           `json:"batch"`
+}
+
+type ClaimTenantTasksRow struct {
+	TaskID       pgtype.UUID        `json:"task_id"`
+	TenantID     pgtype.UUID        `json:"tenant_id"`
+	RunID        pgtype.UUID        `json:"run_id"`
+	NodeID       string             `json:"node_id"`
+	IterationKey string             `json:"iteration_key"`
+	Attempt      int32              `json:"attempt"`
+	Payload      []byte             `json:"payload"`
+	LeaseUntil   pgtype.Timestamptz `json:"lease_until"`
+	RunAt        pgtype.Timestamptz `json:"run_at"`
+}
+
+func (q *Queries) ClaimTenantTasks(ctx context.Context, arg ClaimTenantTasksParams) ([]ClaimTenantTasksRow, error) {
+	rows, err := q.db.Query(ctx, claimTenantTasks,
+		arg.Worker,
+		arg.Lease,
+		arg.TenantID,
+		arg.Queue,
+		arg.Batch,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimTenantTasksRow
+	for rows.Next() {
+		var i ClaimTenantTasksRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.TenantID,
+			&i.RunID,
+			&i.NodeID,
+			&i.IterationKey,
+			&i.Attempt,
+			&i.Payload,
+			&i.LeaseUntil,
+			&i.RunAt,
 		); err != nil {
 			return nil, err
 		}

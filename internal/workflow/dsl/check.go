@@ -60,11 +60,11 @@ type ExprChecker interface {
 }
 
 type Options struct {
-	Catalog  Catalog
-	Flows    FlowResolver
-	Schemas  SchemaResolver
-	Expr     ExprChecker
-	SelfRef  string // 本流程的 name@version，用于 E006 自环检测
+	Catalog Catalog
+	Flows   FlowResolver
+	Schemas SchemaResolver
+	Expr    ExprChecker
+	SelfRef string // 本流程的 name@version，用于 E006 自环检测
 }
 
 var (
@@ -487,14 +487,16 @@ func (c *checker) checkHumanTask(n *Node) {
 	if n.Form == "" {
 		c.err("E011", n.ID, "human_task 必须声明 form")
 	}
-	if n.SLA == nil || n.SLA.Due == "" || len(n.SLA.EscalateTo) == 0 {
-		c.err("E011", n.ID, "human_task 必须声明 sla.due 与 sla.escalate_to")
+	if n.SLA == nil || n.SLA.Due == "" {
+		c.err("E011", n.ID, "human_task 必须声明 sla.due")
 	}
 	switch {
 	case n.OnTimeout == nil:
 		c.err("E011", n.ID, "human_task 必须声明 on_timeout.action")
 	case n.OnTimeout.Goto != "":
 		c.err("E011", n.ID, "human_task 的 on_timeout 只接受 action，不接受 goto")
+	case n.OnTimeout.Action == "escalate" && (n.SLA == nil || len(n.SLA.EscalateTo) == 0):
+		c.err("E011", n.ID, "on_timeout.action=escalate 必须声明 sla.escalate_to")
 	case n.OnTimeout.Action != "escalate" && n.OnTimeout.Action != "reject" && n.OnTimeout.Action != "manual":
 		// 枚举里没有 approve：审批超时永远不自动通过（F10）。
 		c.err("E011", n.ID, "on_timeout.action=%q 不在 escalate|reject|manual", n.OnTimeout.Action)

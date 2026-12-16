@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "name", "dedup_key", "payload"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "name": { "type": "string" },
+    "dedup_key": { "type": "string" },
+    "signal_id": { "type": "string" },
+    "payload": {}
+  }
+}

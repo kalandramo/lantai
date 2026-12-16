@@ -4,6 +4,15 @@
 -- name: SetLocalTenant :exec
 SELECT set_config('lantai.tenant_id', @tenant_id::text, true);
 
+-- name: InsertRun :exec
+INSERT INTO wf.runs (
+  tenant_id, run_id, workspace_id, flow_id, flow_version, policy_ver,
+  execution_context, state, context, trigger_id, principal, created_at, updated_at
+) VALUES (
+  @tenant_id, @run_id, @workspace_id, @flow_id, @flow_version, @policy_ver,
+  @execution_context, 'Pending', @context, @trigger_id, @principal, @created_at, @created_at
+);
+
 -- name: LastRunEventHash :one
 SELECT hash
   FROM wf.run_events
@@ -11,11 +20,22 @@ SELECT hash
  ORDER BY seq DESC
  LIMIT 1;
 
+-- name: CanonicalRunEventPayload :one
+SELECT CAST(CAST(@payload AS jsonb) AS text)
+  FROM wf.runs
+ WHERE tenant_id = @tenant_id AND run_id = @run_id;
+
+-- name: ListRunEventsForReplay :many
+SELECT seq, type, schema_version, created_at, payload::text AS payload, prev_hash, hash
+  FROM wf.run_events
+ WHERE tenant_id = @tenant_id AND run_id = @run_id
+ ORDER BY seq;
+
 -- name: InsertRunEvent :exec
 INSERT INTO wf.run_events (
-  tenant_id, run_id, seq, created_at, type, payload, prev_hash, hash
+  tenant_id, run_id, seq, created_at, type, schema_version, payload, prev_hash, hash
 ) VALUES (
-  @tenant_id, @run_id, @seq, @created_at, @type, @payload, @prev_hash, @hash
+  @tenant_id, @run_id, @seq, @created_at, @type, @schema_version, @payload, @prev_hash, @hash
 )
 ON CONFLICT DO NOTHING;
 
@@ -23,6 +43,18 @@ ON CONFLICT DO NOTHING;
 UPDATE wf.runs
    SET state = @state, updated_at = @updated_at
  WHERE tenant_id = @tenant_id AND run_id = @run_id;
+
+-- name: LockRunForTransition :one
+SELECT context, version, last_event_seq, flow_version, workspace_id, state
+  FROM wf.runs
+ WHERE tenant_id = @tenant_id AND run_id = @run_id
+ FOR UPDATE;
+
+-- name: LoadRunForTask :one
+SELECT context, version, last_event_seq, flow_version, workspace_id, state, policy_ver, principal, execution_context
+  FROM wf.runs
+ WHERE tenant_id = @tenant_id
+   AND run_id = @run_id;
 
 -- name: UpdateRunSnapshot :execrows
 UPDATE wf.runs
@@ -138,6 +170,20 @@ UPDATE wf.signals
  WHERE tenant_id = @tenant_id
    AND signal_id = @signal_id
    AND consumed_at IS NULL;
+
+-- name: LockPendingSignals :many
+SELECT s.signal_id, s.run_id, s.name, s.dedup_key, s.payload, s.received_at
+  FROM wf.signals AS s
+  JOIN wf.runs AS r
+    ON r.tenant_id = s.tenant_id AND r.run_id = s.run_id
+ WHERE s.tenant_id = @tenant_id
+   AND r.tenant_id = @tenant_id
+   AND r.state = 'Waiting'
+   AND s.consumed_at IS NULL
+   AND r.context->>'pending_signal' = s.name
+ ORDER BY s.received_at, s.signal_id
+ LIMIT @batch
+ FOR UPDATE OF s SKIP LOCKED;
 
 -- name: RecordCapabilityInvocation :exec
 INSERT INTO wf.capability_invocations (

@@ -17,10 +17,13 @@ type matrixFile struct {
 		Allow []string `yaml:"allow"`
 	} `yaml:"domains"`
 	ImplicitAllow       []string `yaml:"implicit_allow"`
-	ExternalConstraints map[string]struct {
-		Prefix string   `yaml:"prefix"`
-		Allow  []string `yaml:"allow"`
-	} `yaml:"external_constraints"`
+	ExternalConstraints map[string]externalConstraint `yaml:"external_constraints"`
+}
+
+type externalConstraint struct {
+	Prefix   string   `yaml:"prefix"`
+	Allow    []string `yaml:"allow"`
+	AllowAll bool     `yaml:"allow_all"`
 }
 
 type goListPkg struct {
@@ -36,6 +39,11 @@ func domainOf(importPath string) (string, bool) {
 		return "", false // 不在 internal/ 下
 	}
 	parts := strings.Split(rest, "/")
+	// bald 生成目录可能包含任意深度的 owned 子包；统一使用
+	// bootstrap 规则，确保外部 appkit import 白名单覆盖整个生成树。
+	if parts[0] == "bootstrap" {
+		return "bootstrap", true
+	}
 	if len(parts) >= 2 {
 		return parts[0] + "/" + parts[1], true
 	}
@@ -98,7 +106,7 @@ func main() {
 		// domainOf 对外部包返回 false，所以这里单独处理。
 		if constraint, ok := matrix.ExternalConstraints[selfDomain]; ok {
 			for _, imp := range pkg.Imports {
-				if strings.HasPrefix(imp, constraint.Prefix) && !contains(constraint.Allow, imp) {
+				if strings.HasPrefix(imp, constraint.Prefix) && !externalImportAllowed(constraint, imp) {
 					fmt.Printf("FAIL  %s import 了受限外部包 %s\n      只允许：%v（C15 §8）\n",
 						selfDomain, imp, constraint.Allow)
 					violations++
@@ -120,6 +128,10 @@ func contains(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func externalImportAllowed(constraint externalConstraint, imp string) bool {
+	return strings.HasPrefix(imp, constraint.Prefix) && (constraint.AllowAll || contains(constraint.Allow, imp))
 }
 
 func fatal(format string, args ...any) {

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "node_id", "iteration_key", "attempt", "output"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "node_id": { "type": "string" },
+    "iteration_key": { "type": "string" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "output": {}
+  }
+}

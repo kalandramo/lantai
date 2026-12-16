@@ -100,7 +100,7 @@ func TestProcessDueTimersRollsBackOnFirerProcessCrash(t *testing.T) {
 		t.Fatalf("process crash must roll back firer writes: count=%d err=%v", transitionCount, err)
 	}
 
-	retryCtx := timerCrashContext(t, ctx, tenantID, workspaceID)
+	retryCtx := timerCrashContext(ctx, t, tenantID, workspaceID)
 	source := roleTransactionSource{pool: admin, role: role}
 	count, err := ProcessDueTimers(retryCtx, source, func(fireCtx context.Context, tx pgx.Tx, timer DueTimer) error {
 		_, err := tx.Exec(fireCtx, `INSERT INTO wf.outbox
@@ -130,7 +130,7 @@ func TestTimerFirerCrashProcess(t *testing.T) {
 		t.Fatalf("open test database: %v", err)
 	}
 	defer pool.Close()
-	retryCtx := timerCrashContext(t, ctx, os.Getenv("LANTAI_TIMER_CRASH_TENANT"), os.Getenv("LANTAI_TIMER_CRASH_WORKSPACE"))
+	retryCtx := timerCrashContext(ctx, t, os.Getenv("LANTAI_TIMER_CRASH_TENANT"), os.Getenv("LANTAI_TIMER_CRASH_WORKSPACE"))
 	source := roleTransactionSource{pool: pool, role: os.Getenv("LANTAI_TIMER_CRASH_ROLE")}
 	_, err = ProcessDueTimers(retryCtx, source, func(fireCtx context.Context, tx pgx.Tx, timer DueTimer) error {
 		if _, err := tx.Exec(fireCtx, `INSERT INTO wf.outbox
@@ -145,7 +145,7 @@ func TestTimerFirerCrashProcess(t *testing.T) {
 	t.Fatalf("timer firer process unexpectedly returned: %v", err)
 }
 
-func timerCrashContext(t *testing.T, parent context.Context, tenantID, workspaceID string) context.Context {
+func timerCrashContext(parent context.Context, t *testing.T, tenantID, workspaceID string) context.Context {
 	t.Helper()
 	ec := execctx.ExecContext{
 		TenantID: tenantID, WorkspaceID: workspaceID,

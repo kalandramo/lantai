@@ -54,6 +54,7 @@ func TestProcessDueTimersIsTenantScopedAtomicAndConcurrent(t *testing.T) {
 		newID("fa000000-0000-4000-8000-"),
 		newID("fb000000-0000-4000-8000-"),
 		newID("fc000000-0000-4000-8000-"),
+		newID("fd000000-0000-4000-8000-"),
 	}
 	if _, err := admin.Exec(ctx, "CREATE ROLE "+role+" NOSUPERUSER NOBYPASSRLS"); err != nil {
 		t.Fatal(err)
@@ -77,7 +78,7 @@ func TestProcessDueTimersIsTenantScopedAtomicAndConcurrent(t *testing.T) {
 	if _, err := admin.Exec(ctx, "GRANT USAGE ON SCHEMA wf TO "+role); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.Exec(ctx, "GRANT SELECT, UPDATE ON wf.timers TO "+role); err != nil {
+	if _, err := admin.Exec(ctx, "GRANT SELECT, UPDATE, DELETE ON wf.timers TO "+role); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := admin.Exec(ctx, "GRANT INSERT ON wf.outbox TO "+role); err != nil {
@@ -124,7 +125,7 @@ func TestProcessDueTimersIsTenantScopedAtomicAndConcurrent(t *testing.T) {
 	}, 10); n != 0 || !errors.Is(err, failOnSecond) {
 		t.Fatalf("failed timer batch must roll back: fired=%d err=%v", n, err)
 	}
-	assertFiredCounts(t, ctx, admin, tenantA, tenantB, 0, 0)
+	assertFiredCounts(ctx, t, admin, tenantA, tenantB, 0, 0)
 	var transitions int
 	if err := admin.QueryRow(ctx, "SELECT count(*) FROM wf.outbox WHERE tenant_id=$1 AND topic='test.timer.fired'", tenantA).Scan(&transitions); err != nil || transitions != 0 {
 		t.Fatalf("failed timer transition must roll back handler writes: count=%d err=%v", transitions, err)
@@ -141,9 +142,27 @@ func TestProcessDueTimersIsTenantScopedAtomicAndConcurrent(t *testing.T) {
 	if err != nil || count != 2 || !reflect.DeepEqual(fired, ids[:2]) {
 		t.Fatalf("retry should process this tenant's due timers in order: count=%d fired=%v err=%v", count, fired, err)
 	}
-	assertFiredCounts(t, ctx, admin, tenantA, tenantB, 2, 0)
+	assertFiredCounts(ctx, t, admin, tenantA, tenantB, 2, 0)
 	if err := admin.QueryRow(ctx, "SELECT count(*) FROM wf.outbox WHERE tenant_id=$1 AND topic='test.timer.fired'", tenantA).Scan(&transitions); err != nil || transitions != 2 {
 		t.Fatalf("successful timer transitions should commit with fired markers: count=%d err=%v", transitions, err)
+	}
+
+	if _, err := admin.Exec(ctx, `INSERT INTO wf.timers (timer_id,tenant_id,run_id,node_id,iteration_key,kind,fire_at)
+		VALUES ($1,$2,$3,'cancel-current','','sla_due',$4)`, ids[6], tenantA, ids[5], base); err != nil {
+		t.Fatal(err)
+	}
+	count, err = ProcessDueTimers(ctx, source, func(fireCtx context.Context, tx pgx.Tx, timer DueTimer) error {
+		if _, err := tx.Exec(fireCtx, "DELETE FROM wf.timers WHERE tenant_id=$1 AND timer_id=$2", tenantA, timer.TimerID); err != nil {
+			return err
+		}
+		return recordTransition(fireCtx, tx, timer)
+	}, 1)
+	if err != nil || count != 1 {
+		t.Fatalf("timer callback may delete the currently firing row in its transaction: fired=%d err=%v", count, err)
+	}
+	var remaining int
+	if err := admin.QueryRow(ctx, "SELECT count(*) FROM wf.timers WHERE tenant_id=$1 AND timer_id=$2", tenantA, ids[6]).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("callback delete should commit with its transition: remaining=%d err=%v", remaining, err)
 	}
 
 	for i, node := range []string{"concurrent-first", "concurrent-second"} {
@@ -189,10 +208,10 @@ func TestProcessDueTimersIsTenantScopedAtomicAndConcurrent(t *testing.T) {
 	if err := <-firstDone; err != nil {
 		t.Fatal(err)
 	}
-	assertFiredCounts(t, ctx, admin, tenantA, tenantB, 4, 0)
+	assertFiredCounts(ctx, t, admin, tenantA, tenantB, 4, 0)
 }
 
-func assertFiredCounts(t *testing.T, ctx context.Context, admin *pgxpool.Pool, tenantA, tenantB string, wantA, wantB int) {
+func assertFiredCounts(ctx context.Context, t *testing.T, admin *pgxpool.Pool, tenantA, tenantB string, wantA, wantB int) {
 	t.Helper()
 	var firedA, firedB int
 	if err := admin.QueryRow(ctx, "SELECT count(*) FROM wf.timers WHERE tenant_id=$1 AND fired_at IS NOT NULL", tenantA).Scan(&firedA); err != nil {

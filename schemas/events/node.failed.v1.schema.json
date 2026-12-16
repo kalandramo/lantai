@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "node_id", "iteration_key", "attempt", "error"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "node_id": { "type": "string" },
+    "iteration_key": { "type": "string" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "error": { "$ref": "#/$defs/error" }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class", "code", "message", "node_id"],
+      "properties": {
+        "class": { "enum": ["retryable", "fatal", "policy_denied", "outcome_unknown"] },
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "node_id": { "type": "string" }
+      }
+    }
+  }
+}

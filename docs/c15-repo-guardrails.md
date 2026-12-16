@@ -75,7 +75,7 @@ lantai/
 │   │   └── denorun/                # Deno/TS 宿主
 │   ├── audit/                      # 审计事件接收、哈希链、导出（C10 §审计日志）
 │   ├── execctx/                    # ExecContext 的唯一定义与传播校验（架构文档 §5.3）；Inject 同步写入 bald contextx 标准键
-│   └── platform/                   # bald 装配粘合层：Provider、Component、appspec 绑定；仓内唯一允许 import pkg/appkit 的包
+│   └── platform/                   # bald 装配粘合层：Provider、Component、appspec 绑定
 ├── pkg/                            # 仅供仓库内多个 internal 包共享的纯工具（零业务语义）
 │   └── cel/                        # CEL 表达式求值封装（沙箱化、超时、禁止的函数清单）
 ├── proto/                          # .proto 单一真相源（事件、插件协议、API）
@@ -141,7 +141,8 @@ lantai/
 | F5 | 新增有副作用的 Capability（`side_effect: command`）没有声明 `idempotency_key` 处理逻辑或没有声明 `compensate` | 阻断 | Capability 注册时的 Schema 校验（C6），CI 跑 `make capability-lint` |
 | F6 | 循环节点（`loop`）或子流程递归没有声明 `max_iterations`/深度上限 | 阻断 | DSL 静态检查（`internal/workflow/dsl`），发布前拒绝 |
 | F7 | `ExecContext` 的字段在跨包/跨服务调用中被静默丢弃（例如只透传 `TenantID` 不透传 `Budget`、`PolicyVer`） | 阻断 | `internal/execctx` 提供唯一的 `Inject(ctx, ec) (context.Context, error)`、`FromContext(ctx) (ExecContext, error)` 与 `Propagate(ctx) (context.Context, context.CancelFunc, error)`；任何手写 `context.WithValue` 直接操作这些字段的代码，lint 规则禁止 |
-| F8 | 数据库查询遗漏 `tenant_id` 条件（包括工作流引擎热路径与控制面 CRUD 两条路） | 阻断 | `internal/workflow/store` 与 `pkg/store`（bald 桥接）的每条生成查询必须经单一闸门校验；CI 跑 `make tenant-isolation-check`（静态扫描 sqlc 生成的 SQL AST，要求所有 `SELECT`/`UPDATE`/`DELETE` 的 WHERE 含 `tenant_id = @tenant_id`，例外需显式白名单并写明原因） |
+| F8 | 业务数据库查询遗漏 tenant_id 条件（包括工作流引擎热路径与控制面 CRUD 两条路） | 阻断 | workflow store 与 pkg/store 的查询必须经统一闸门校验；CI 跑 make tenant-isolation-check。仅 ClaimTasks 和 internal/platform scheduler 对 cp.tenants 调度候选/权重列的指定读取可用逐查询 cross-tenant-by-design 注释；scheduler 例外不得读取租户业务数据。所有其它查询必须带当前 tenant 条件并受 RLS 保护。 |
+平台级 workflow scheduler 例外依据 A1 §16.3 与 A5 P0-CR-10：只读取 cp.tenants 的 active 租户 ID、状态、scheduler_weight 与 scheduler_current_weight；每个租户的持久调度状态随 cp.tenants 行存储。调度选择事务提交后，timer、signal、Run、event、task、outbox 等业务访问必须在单租户 ExecContext 下进行。
 | F9 | 沙箱默认允许出站网络，或构建产物未经扫描即被加载执行 | 阻断 | `internal/sandbox/manager` 的默认配置测试：新建沙箱实例的 `NetworkPolicy` 零值必须是 `DenyAll` |
 | F10 | 审批（`human_task`）节点的超时策略默认值是"自动通过" | 阻断 | DSL Schema 的 `on_timeout.action` 枚举不包含 `approve`，只有 `escalate`/`reject`/`manual` |
 | F11 | 在 `internal/*` 之外的目录（`cmd/`、`pkg/`）出现业务规则判断（例如风险等级计算、审批路由逻辑） | 评审否决 | 人工评审；`cmd/` 下文件行数超过 80 行即触发复查（经验阈值，非硬指标） |
@@ -388,9 +389,9 @@ type PluginHost interface {
 
 ## 8. 与 bald 的边界（防止"借用框架"变成"框架决定架构"）
 
-依据 B1 §0.3 Q1 的待确认结论，本文档先假设**采用 bald 作为装配底座**，边界如下，若 Q1 答复为"否"，本节整体按 A5 L3 修订：
+依据已接受的 ADR-11，仓库采用 bald 作为装配底座，边界如下：
 
-- `internal/platform` 是**唯一**允许 import `pkg/appkit`（bald）的包。其余 `internal/*` 业务域包**禁止**直接 import bald 的任何子包。
+- internal/platform 是唯一允许业务代码 import pkg/appkit（bald）的包。经 2026-12-15 A5 P0-CR-09 决议，bald 生成器拥有的 internal/bootstrap 可按需 import 任意 bald 子包，用于装配 Provider/能力；必要时可以在 bald 实现所需能力。经 P0-CR-11，bootstrap 只额外允许依赖 internal/platform 的组件装配 API。此权限仅适用于生成器拥有的 bootstrap 树，不放宽业务域、internal/execctx 或其它包的 bald 依赖边界；internal/bootstrap 仍只能由生成器维护。
 - `internal/execctx` 是第二个允许 import bald 的包，且只允许 import `github.com/kalandramo/bald/pkg/contextx` 一个子包。理由见 ADR-12 v2：两条数据访问路径共用同一租户闸门，必须由 execctx 在注入时把身份同步写入 bald contextx 的标准键（`WithTenantID`/`WithUserID`/`WithTraceID`）。除 `pkg/contextx` 外的任何 bald 子包，execctx 一律禁止 import，违反视为 F12 升级版，CI dep-check 阻断。
 - 注意 bald `pkg/contextx` 没有 workspace 键，故 `ExecContext.WorkspaceID` 只存在于 lantai 自身，不镜像给 bald；bald `pkg/store` 的隔离只按 tenant 切，与 C4 一致。
 - 业务域通过实现 bald 的 `contract.AppProvider` 暴露自己的段（Segments）与构建逻辑（Build），由 `internal/platform` 统一注册进 `appspec.json` 声明的 Component 树。

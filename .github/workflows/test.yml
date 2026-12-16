@@ -28,6 +28,8 @@ jobs:
       - name: migrate
         run: |
           LANTAI_DB_DSN="postgres://postgres:lantai@localhost:5432/lantai?sslmode=disable" make migrate-up
+      - name: 启动 JetStream
+        run: docker run --detach --rm --name lantai-test-nats --publish 4222:4222 nats:2.11-alpine --jetstream
       - run: make sqlc-generate
       - name: 断言 sqlc 生成零差异
         run: |
@@ -38,4 +40,5 @@ jobs:
       - name: PostgreSQL 16 事务与故障验收
         env:
           LANTAI_TEST_DB_DSN: postgres://postgres:lantai@localhost:5432/lantai?sslmode=disable
+          LANTAI_TEST_NATS_URL: nats://localhost:4222
         run: make test-integration

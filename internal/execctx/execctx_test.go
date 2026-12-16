@@ -2,6 +2,7 @@ package execctx
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -24,14 +25,14 @@ func valid() ExecContext {
 // 对应 C15 §7.2 TestIncompleteContextRejected（F7）。
 func TestIncompleteContextRejected(t *testing.T) {
 	cases := map[string]func(*ExecContext){
-		"缺 TenantID":       func(e *ExecContext) { e.TenantID = "" },
-		"缺 WorkspaceID":    func(e *ExecContext) { e.WorkspaceID = "" },
-		"缺 PrincipalID":    func(e *ExecContext) { e.Principal.ID = "" },
-		"缺 PrincipalKind":  func(e *ExecContext) { e.Principal.Kind = "" },
-		"缺 TraceID":        func(e *ExecContext) { e.TraceID = "" },
-		"缺 PolicyVer":      func(e *ExecContext) { e.PolicyVer = "" },
-		"缺 DataClass":      func(e *ExecContext) { e.DataClass = "" },
-		"缺 Deadline":       func(e *ExecContext) { e.Deadline = time.Time{} },
+		"缺 TenantID":      func(e *ExecContext) { e.TenantID = "" },
+		"缺 WorkspaceID":   func(e *ExecContext) { e.WorkspaceID = "" },
+		"缺 PrincipalID":   func(e *ExecContext) { e.Principal.ID = "" },
+		"缺 PrincipalKind": func(e *ExecContext) { e.Principal.Kind = "" },
+		"缺 TraceID":       func(e *ExecContext) { e.TraceID = "" },
+		"缺 PolicyVer":     func(e *ExecContext) { e.PolicyVer = "" },
+		"缺 DataClass":     func(e *ExecContext) { e.DataClass = "" },
+		"缺 Deadline":      func(e *ExecContext) { e.Deadline = time.Time{} },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -93,6 +94,37 @@ func TestNodeScope(t *testing.T) {
 	}
 }
 
+func TestRunSnapshotRoundTrip(t *testing.T) {
+	ec := valid()
+	ec.RunID = "run-1"
+	ec.Budget = BudgetLease{RemainingTokens: 42, RemainingCalls: 3}
+	ctx := MustInject(context.Background(), ec)
+	raw, err := MarshalRunSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := RestoreRunSnapshot(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := FromContext(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TenantID != ec.TenantID || got.WorkspaceID != ec.WorkspaceID || got.Principal != ec.Principal ||
+		got.RunID != ec.RunID || got.TraceID != ec.TraceID || got.Budget != ec.Budget ||
+		got.PolicyVer != ec.PolicyVer || got.DataClass != ec.DataClass || !got.Deadline.Equal(ec.Deadline) {
+		t.Fatalf("snapshot round trip mismatch: got %+v want %+v", got, ec)
+	}
+	nodeCtx, err := WithNode(ctx, ec.RunID, "node", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MarshalRunSnapshot(nodeCtx); !errors.Is(err, ErrIncompleteContext) {
+		t.Fatalf("node scoped context must not be persisted as Run identity: %v", err)
+	}
+}
+
 func TestPropagateKeepsDeadlineDropsCancel(t *testing.T) {
 	parent, cancelParent := context.WithCancel(context.Background())
 	ctx := MustInject(parent, valid())
@@ -110,5 +142,71 @@ func TestPropagateKeepsDeadlineDropsCancel(t *testing.T) {
 	}
 	if _, err := FromContext(child); err != nil {
 		t.Fatalf("派生上下文应保留 ExecContext：%v", err)
+	}
+}
+
+func TestRunSnapshotRejectsIncompleteOrUnrecognizedFields(t *testing.T) {
+	ec := valid()
+	ec.RunID = "run-1"
+	raw, err := MarshalRunSnapshot(MustInject(t.Context(), ec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, mutate func(map[string]any)) {
+		t.Helper()
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		mutate(fields)
+		bad, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RestoreRunSnapshot(t.Context(), bad); !errors.Is(err, ErrIncompleteContext) {
+			t.Fatalf("incomplete snapshot was not rejected: %s: %v", bad, err)
+		}
+	}
+	for _, field := range []string{"tenant_id", "workspace_id", "principal", "run_id", "trace_id", "budget", "policy_ver", "data_class", "deadline"} {
+		t.Run("missing_"+field, func(t *testing.T) { check(t, func(m map[string]any) { delete(m, field) }) })
+		t.Run("null_"+field, func(t *testing.T) { check(t, func(m map[string]any) { m[field] = nil }) })
+	}
+	for _, field := range []string{"remaining_tokens", "remaining_cost_micro_cny", "remaining_calls", "remaining_ms"} {
+		t.Run("missing_budget_"+field, func(t *testing.T) { check(t, func(m map[string]any) { delete(m["budget"].(map[string]any), field) }) })
+		t.Run("negative_budget_"+field, func(t *testing.T) { check(t, func(m map[string]any) { m["budget"].(map[string]any)[field] = -1 }) })
+	}
+	t.Run("node_identity", func(t *testing.T) { check(t, func(m map[string]any) { m["node_id"] = "untrusted-node" }) })
+	t.Run("invalid_class", func(t *testing.T) { check(t, func(m map[string]any) { m["data_class"] = "secret" }) })
+	t.Run("invalid_principal", func(t *testing.T) {
+		check(t, func(m map[string]any) { m["principal"].(map[string]any)["kind"] = "unknown" })
+	})
+	for _, value := range [][]byte{nil, []byte("null"), []byte("[]"), []byte("{} {}")} {
+		if _, err := RestoreRunSnapshot(t.Context(), value); !errors.Is(err, ErrIncompleteContext) {
+			t.Fatalf("invalid snapshot accepted: %s: %v", value, err)
+		}
+	}
+}
+
+func TestExecutionContextEnumerations(t *testing.T) {
+	for _, kind := range []PrincipalKind{PrincipalUser, PrincipalService, PrincipalAgent, PrincipalTrigger} {
+		ec := valid()
+		ec.Principal.Kind = kind
+		if _, err := Inject(t.Context(), ec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, class := range []DataClass{DataClassPublic, DataClassInternal, DataClassConfidential, DataClassRestricted} {
+		ec := valid()
+		ec.DataClass = class
+		if _, err := Inject(t.Context(), ec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mutate := range []func(*ExecContext){func(ec *ExecContext) { ec.Principal.Kind = "invalid" }, func(ec *ExecContext) { ec.DataClass = "secret" }} {
+		ec := valid()
+		mutate(&ec)
+		if _, err := Inject(t.Context(), ec); !errors.Is(err, ErrIncompleteContext) {
+			t.Fatalf("invalid enum accepted: %v", err)
+		}
 	}
 }

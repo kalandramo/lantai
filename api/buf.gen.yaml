@@ -1,0 +1,18 @@
+# 生成一次（bald gen app 播种；此后归你维护）：插件集合与输出路径是树的属性
+# （grpc / grpc-gateway / 校验器等插件按需加）。--check 只判存在性。
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/kalandramo/lantai/api/gen/go
+  # 依赖模块的 Go 包由官方 module 提供（google.golang.org/genproto、
+  # github.com/kalandramo/bald/bconf/…）。本地再生成会重复注册 proto 文件。
+  disable:
+    - module: buf.build/googleapis/googleapis
+    - module: buf.build/bufbuild/protovalidate
+    - module: buf.build/kalandramo/bald-bconf
+plugins:
+  - remote: buf.build/protocolbuffers/go
+    out: gen/go
+    opt: paths=source_relative

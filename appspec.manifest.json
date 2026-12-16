@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "tool": "bald gen app",
+  "spec": "7dad4cc04abac20c5ff1abad6d5500e8b7856591cf687ba01e9cc183bbe7b6de",
+  "files": [
+    {
+      "path": ".dockerignore",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "api/buf.gen.yaml",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "api/buf.yaml",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "build/docker/lantai-workflow-engine/Dockerfile",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "cmd/lantai-workflow-engine/app/command.go",
+      "ownership": "owned",
+      "hash": "8603d4a8a05cfd0fd225a44743188a832a2353a735d717fcb503d5ec536c6744"
+    },
+    {
+      "path": "cmd/lantai-workflow-engine/app/custom.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "cmd/lantai-workflow-engine/main.go",
+      "ownership": "owned",
+      "hash": "251eb4accadf69060620e3e0d3c8a2f8ab38fcb5f8ed441ca1c77a1729ff1431"
+    },
+    {
+      "path": "configs/lantai-workflow-engine.yaml",
+      "ownership": "owned",
+      "hash": "f775a4da3c1a9c175356f5360d942c5293c97ca96a489e9234be28f6a022908d"
+    },
+    {
+      "path": "internal/apiserver/layering_invariant_test.go",
+      "ownership": "owned",
+      "hash": "55d24ecb9409475db64240420969de751755c367d5f084a37281306457ae6a35"
+    },
+    {
+      "path": "internal/bootstrap/assemble.gen.go",
+      "ownership": "owned",
+      "hash": "85a8bdddbf2aefa69e4127dfe66f933e95e79d484e6af6c3f1c90f01629c8e9c"
+    },
+    {
+      "path": "internal/bootstrap/custom.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "internal/bootstrap/domains.gen.go",
+      "ownership": "owned",
+      "hash": "359f38ffb52fd04e5fee96c89985cb45828b99cbf75604619bc58f0810ff3023"
+    },
+    {
+      "path": "internal/bootstrap/seed/policies.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "internal/bootstrap/seed/seed.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "taskfile.yml",
+      "ownership": "owned",
+      "hash": "dece25f072e7d0c6bb29d2129a6437c029fef447e49b5d1f06fd2b2ba37b59f1"
+    }
+  ]
+}

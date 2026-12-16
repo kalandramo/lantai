@@ -39,6 +39,7 @@ type ClaimedTask struct {
 	IterationKey string
 	Attempt      int32
 	Payload      []byte
+	ReadyAt      time.Time
 }
 
 // ClaimTasks claims due tasks across tenants. The database connection must use
@@ -62,7 +63,48 @@ func ClaimTasks(ctx context.Context, db TransactionSource, queue, worker string,
 			claimed = append(claimed, ClaimedTask{
 				Lease:    TaskLease{TaskID: uuidString(row.TaskID), Worker: worker, Until: row.LeaseUntil.Time},
 				TenantID: uuidString(row.TenantID), RunID: uuidString(row.RunID), NodeID: row.NodeID,
-				IterationKey: row.IterationKey, Attempt: row.Attempt, Payload: append([]byte(nil), row.Payload...),
+				IterationKey: row.IterationKey, Attempt: row.Attempt, Payload: append([]byte(nil), row.Payload...), ReadyAt: row.RunAt.Time,
+			})
+		}
+		return nil
+	})
+	return claimed, err
+}
+
+// ClaimTenantTasks claims work only for the tenant selected by platform's
+// weighted scheduler. Unlike the legacy cross-tenant claimer, this query runs
+// under the tenant's ordinary RLS context and needs no BYPASSRLS role.
+func ClaimTenantTasks(ctx context.Context, db TransactionSource, queue, worker string, batch int32, duration time.Duration) ([]ClaimedTask, error) {
+	ec, err := execctx.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if queue == "" || worker == "" || batch < 1 || duration < time.Microsecond {
+		return nil, ErrInvalidTaskLease
+	}
+	tenantID, err := parseUUID(ec.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	var claimed []ClaimedTask
+	err = pgx.BeginTxFunc(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if err := q.SetLocalTenant(ctx, ec.TenantID); err != nil {
+			return err
+		}
+		rows, err := q.ClaimTenantTasks(ctx, store.ClaimTenantTasksParams{
+			TenantID: tenantID, Queue: queue, Worker: text(worker), Batch: batch,
+			Lease: pgtype.Interval{Microseconds: duration.Microseconds(), Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		claimed = make([]ClaimedTask, 0, len(rows))
+		for _, row := range rows {
+			claimed = append(claimed, ClaimedTask{
+				Lease:    TaskLease{TaskID: uuidString(row.TaskID), Worker: worker, Until: row.LeaseUntil.Time},
+				TenantID: uuidString(row.TenantID), RunID: uuidString(row.RunID), NodeID: row.NodeID,
+				IterationKey: row.IterationKey, Attempt: row.Attempt, Payload: append([]byte(nil), row.Payload...), ReadyAt: row.RunAt.Time,
 			})
 		}
 		return nil
@@ -108,14 +150,7 @@ func RenewTaskLease(ctx context.Context, db TransactionSource, lease TaskLease, 
 	var until pgtype.Timestamptz
 	err := withTaskLease(ctx, db, lease, func(tx pgx.Tx, p store.CompleteTaskParams) error {
 		var err error
-		until, err = store.New(tx).RenewTaskLease(ctx, store.RenewTaskLeaseParams{
-			TenantID: p.TenantID, TaskID: p.TaskID, RunID: p.RunID, NodeID: p.NodeID, Attempt: p.Attempt,
-			Worker: p.Worker, ExpectedLeaseUntil: p.ExpectedLeaseUntil,
-			Lease: pgtype.Interval{Microseconds: duration.Microseconds(), Valid: true},
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrTaskLeaseLost
-		}
+		until, err = renewTaskLeaseTx(ctx, tx, p, duration)
 		return err
 	})
 	if err != nil {
@@ -123,6 +158,21 @@ func RenewTaskLease(ctx context.Context, db TransactionSource, lease TaskLease, 
 	}
 	lease.Until = until.Time
 	return lease, nil
+}
+
+func renewTaskLeaseTx(ctx context.Context, tx pgx.Tx, p store.CompleteTaskParams, duration time.Duration) (pgtype.Timestamptz, error) {
+	if duration < time.Microsecond {
+		return pgtype.Timestamptz{}, ErrInvalidTaskLease
+	}
+	until, err := store.New(tx).RenewTaskLease(ctx, store.RenewTaskLeaseParams{
+		TenantID: p.TenantID, TaskID: p.TaskID, RunID: p.RunID, NodeID: p.NodeID, Attempt: p.Attempt,
+		Worker: p.Worker, ExpectedLeaseUntil: p.ExpectedLeaseUntil,
+		Lease: pgtype.Interval{Microseconds: duration.Microseconds(), Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pgtype.Timestamptz{}, ErrTaskLeaseLost
+	}
+	return until, err
 }
 
 // ReleaseTaskLease makes a still-owned task claimable again without changing
@@ -140,33 +190,41 @@ func ReleaseTaskLease(ctx context.Context, db TransactionSource, lease TaskLease
 	})
 }
 
+func taskLeaseParams(ctx context.Context, lease TaskLease) (store.CompleteTaskParams, error) {
+	ec, err := execctx.NodeFromContext(ctx)
+	if err != nil {
+		return store.CompleteTaskParams{}, err
+	}
+	if lease.Worker == "" || lease.Until.IsZero() {
+		return store.CompleteTaskParams{}, ErrInvalidTaskLease
+	}
+	taskID, err := parseUUID(lease.TaskID)
+	if err != nil {
+		return store.CompleteTaskParams{}, fmt.Errorf("task_id: %w", err)
+	}
+	tenantID, err := parseUUID(ec.TenantID)
+	if err != nil {
+		return store.CompleteTaskParams{}, fmt.Errorf("tenant_id: %w", err)
+	}
+	runID, err := parseUUID(ec.RunID)
+	if err != nil {
+		return store.CompleteTaskParams{}, fmt.Errorf("run_id: %w", err)
+	}
+	attempt, err := attempt32(ec.Attempt)
+	if err != nil {
+		return store.CompleteTaskParams{}, err
+	}
+	return store.CompleteTaskParams{TenantID: tenantID, TaskID: taskID, RunID: runID, NodeID: ec.NodeID, Attempt: attempt, Worker: text(lease.Worker), ExpectedLeaseUntil: ts(lease.Until)}, nil
+}
+
 func withTaskLease(ctx context.Context, db TransactionSource, lease TaskLease, f func(pgx.Tx, store.CompleteTaskParams) error) error {
 	ec, err := execctx.NodeFromContext(ctx)
 	if err != nil {
 		return err
 	}
-	if lease.Worker == "" || lease.Until.IsZero() {
-		return ErrInvalidTaskLease
-	}
-	taskID, err := parseUUID(lease.TaskID)
-	if err != nil {
-		return fmt.Errorf("task_id: %w", err)
-	}
-	tenantID, err := parseUUID(ec.TenantID)
-	if err != nil {
-		return fmt.Errorf("tenant_id: %w", err)
-	}
-	runID, err := parseUUID(ec.RunID)
-	if err != nil {
-		return fmt.Errorf("run_id: %w", err)
-	}
-	attempt, err := attempt32(ec.Attempt)
+	p, err := taskLeaseParams(ctx, lease)
 	if err != nil {
 		return err
-	}
-	p := store.CompleteTaskParams{
-		TenantID: tenantID, TaskID: taskID, RunID: runID, NodeID: ec.NodeID, Attempt: attempt,
-		Worker: text(lease.Worker), ExpectedLeaseUntil: ts(lease.Until),
 	}
 	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		if err := store.New(tx).SetLocalTenant(ctx, ec.TenantID); err != nil {

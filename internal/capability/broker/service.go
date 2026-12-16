@@ -1,0 +1,294 @@
+package broker
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/kalandramo/lantai/internal/capability/catalog"
+	"github.com/kalandramo/lantai/internal/execctx"
+)
+
+var ErrCapabilityNotFound = errors.New("broker: capability version not found")
+var ErrIdempotencyConflict = errors.New("broker: idempotency key belongs to another request")
+
+// All tenant scoped ports derive identity and the pinned policy version from
+// ExecContext. None may replace it with the current/latest policy.
+type Catalog interface {
+	Get(context.Context, CapabilityRef) (*catalog.Capability, error)
+}
+type Authorizer interface {
+	Authorize(context.Context, catalog.Manifest) error
+}
+type BudgetLedger interface {
+	Consume(context.Context, time.Duration) error
+}
+type Limiter interface {
+	Allow(context.Context, catalog.Manifest) error
+}
+type Provider interface {
+	Invoke(context.Context, catalog.Manifest, json.RawMessage, string) (json.RawMessage, error)
+}
+type Providers interface {
+	Resolve(context.Context, catalog.Manifest) (Provider, error)
+}
+type CompensationMapper interface {
+	Map(context.Context, catalog.Compensation, Result) (json.RawMessage, error)
+}
+
+type AuditRecord struct {
+	Capability     string `json:"capability"`
+	Outcome        string `json:"outcome"`
+	ErrorCode      string `json:"error_code,omitempty"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+type Auditor interface {
+	Record(context.Context, AuditRecord) (string, error)
+}
+
+// Invocation is a fenced acquisition. Acquired is true only for a caller that
+// may reach the provider. InputHash binds a key to its original request. The
+// ledger must reject mismatching hashes, never reclaim a command without a
+// provider idempotency guarantee, and never reuse failed/unvalidated output.
+type Invocation struct {
+	Acquired bool
+	Token    string
+	Status   string
+	Result   Result
+}
+type InvocationLedger interface {
+	Acquire(context.Context, CapabilityRef, string, [32]byte) (Invocation, error)
+	Succeed(context.Context, CapabilityRef, string, string, Result) error
+	Fail(context.Context, CapabilityRef, string, string, ErrorClass) error
+}
+
+// Service implements the C6 invocation pipeline. Providers receive the exact
+// caller key, so a crash between an external effect and ledger commit can be
+// recovered using the target system's idempotency guarantee.
+type Service struct {
+	Catalog            Catalog
+	Authorizer         Authorizer
+	Budget             BudgetLedger
+	Limiter            Limiter
+	Providers          Providers
+	Ledger             InvocationLedger
+	Audit              Auditor
+	CompensationMapper CompensationMapper
+}
+
+var _ Broker = (*Service)(nil)
+
+func (s *Service) Invoke(ctx context.Context, ref CapabilityRef, input json.RawMessage, key string) (Result, error) {
+	ec, err := execctx.NodeFromContext(ctx)
+	if err != nil {
+		return Result{}, invocationError(ErrorFatal, "incomplete_context", err)
+	}
+	if err := validatePorts(s); err != nil {
+		return Result{}, invocationError(ErrorFatal, "broker_unavailable", err)
+	}
+	if !(catalog.Ref{Name: ref.Name, Version: ref.Version}).Valid() {
+		return Result{}, s.fail(ctx, ref, key, ErrorFatal, "invalid_capability_ref", nil)
+	}
+	capability, err := s.Catalog.Get(ctx, ref)
+	if err != nil || capability == nil {
+		return Result{}, s.fail(ctx, ref, key, ErrorFatal, "capability_not_found", err)
+	}
+	m := capability.Manifest()
+	if m.Kind != "invoke" || m.Name != ref.Name || m.Version != ref.Version {
+		return Result{}, s.fail(ctx, ref, key, ErrorFatal, "capability_not_found", ErrCapabilityNotFound)
+	}
+	callCtx, cancel := context.WithDeadline(ctx, ec.Deadline)
+	defer cancel()
+	if err := callCtx.Err(); err != nil {
+		return Result{}, s.fail(ctx, ref, key, ErrorRetryable, "deadline_elapsed", err)
+	}
+	// Authorize checks the Run's fixed PolicyVer and approval evidence. A
+	// manifest's approval requirement is satisfied only by this decision.
+	if err := s.Authorizer.Authorize(callCtx, m); err != nil {
+		return Result{}, s.fail(ctx, ref, key, ErrorPolicyDenied, "policy_denied", err)
+	}
+	if err := s.Budget.Consume(callCtx, capability.Timeout()); err != nil {
+		return Result{}, s.fail(ctx, ref, key, ErrorPolicyDenied, "budget_exhausted", err)
+	}
+	if err := capability.ValidateInput(input); err != nil {
+		return Result{}, s.fail(ctx, ref, key, ErrorFatal, "input_schema_invalid", err)
+	}
+	if err := s.Limiter.Allow(callCtx, m); err != nil {
+		return Result{}, s.fail(ctx, ref, key, ErrorRetryable, "rate_limited", err)
+	}
+	deduplicate := m.SideEffect == "command" && m.Idempotency == "key"
+	var claim Invocation
+	if deduplicate {
+		if key == "" {
+			return Result{}, s.fail(ctx, ref, key, ErrorFatal, "idempotency_key_required", nil)
+		}
+		fingerprint, err := inputFingerprint(input)
+		if err != nil {
+			return Result{}, s.fail(ctx, ref, key, ErrorFatal, "input_schema_invalid", err)
+		}
+		claim, err = s.Ledger.Acquire(callCtx, ref, key, fingerprint)
+		if err != nil {
+			if errors.Is(err, ErrIdempotencyConflict) {
+				return Result{}, s.fail(ctx, ref, key, ErrorFatal, "idempotency_conflict", err)
+			}
+			return Result{}, s.fail(ctx, ref, key, ErrorRetryable, "idempotency_store_failed", err)
+		}
+		if !claim.Acquired {
+			if claim.Status != "succeeded" {
+				return Result{}, s.fail(ctx, ref, key, ErrorRetryable, "invocation_in_flight", nil)
+			}
+			if claim.Result.SideEffect != SideEffectCommand || capability.ValidateOutput(claim.Result.Output) != nil {
+				return Result{}, s.fail(ctx, ref, key, ErrorFatal, "invalid_stored_result", nil)
+			}
+			return s.auditSuccess(ctx, ref, key, claim.Result)
+		}
+		if claim.Token == "" {
+			return Result{}, s.fail(ctx, ref, key, ErrorFatal, "invalid_invocation_claim", nil)
+		}
+	}
+	provider, err := s.Providers.Resolve(callCtx, m)
+	if err != nil || provider == nil {
+		return Result{}, s.finishFailure(callCtx, ref, key, claim, ErrorFatal, "provider_unavailable", err)
+	}
+	deadline := time.Now().Add(capability.Timeout())
+	if ec.Deadline.Before(deadline) {
+		deadline = ec.Deadline
+	}
+	if inherited, ok := callCtx.Deadline(); ok && inherited.Before(deadline) {
+		deadline = inherited
+	}
+	ec.Deadline = deadline
+	providerCtx, err := execctx.Inject(callCtx, ec)
+	if err != nil {
+		return Result{}, s.finishFailure(callCtx, ref, key, claim, ErrorFatal, "incomplete_context", err)
+	}
+	providerCtx, stop := context.WithDeadline(providerCtx, deadline)
+	defer stop()
+	output, err := provider.Invoke(providerCtx, m, bytes.Clone(input), key)
+	if err == nil {
+		err = providerCtx.Err()
+	}
+	if err != nil {
+		class, code := classifyProviderError(err, m)
+		return Result{}, s.finishFailure(callCtx, ref, key, claim, class, code, err)
+	}
+	if err := capability.ValidateOutput(output); err != nil {
+		return Result{}, s.finishFailure(callCtx, ref, key, claim, ErrorFatal, "output_schema_invalid", err)
+	}
+	result := Result{Output: bytes.Clone(output), SideEffect: SideEffectKind(m.SideEffect)}
+	if deduplicate {
+		if err := s.Ledger.Succeed(callCtx, ref, key, claim.Token, result); err != nil {
+			return Result{}, s.fail(ctx, ref, key, ErrorOutcomeUnknown, "idempotency_commit_failed", err)
+		}
+	}
+	return s.auditSuccess(ctx, ref, key, result)
+}
+
+func (s *Service) Compensate(ctx context.Context, ref CapabilityRef, result Result) error {
+	ec, err := execctx.NodeFromContext(ctx)
+	if err != nil {
+		return invocationError(ErrorFatal, "incomplete_context", err)
+	}
+	if err := validatePorts(s); err != nil {
+		return invocationError(ErrorFatal, "broker_unavailable", err)
+	}
+	capability, err := s.Catalog.Get(ctx, ref)
+	if err != nil || capability == nil {
+		return s.fail(ctx, ref, "", ErrorFatal, "capability_not_found", err)
+	}
+	m := capability.Manifest()
+	if m.Name != ref.Name || m.Version != ref.Version || m.SideEffect != "command" || result.SideEffect != SideEffectCommand || m.Compensate == nil {
+		return s.fail(ctx, ref, "", ErrorFatal, "not_compensable", nil)
+	}
+	if s.CompensationMapper == nil {
+		return s.fail(ctx, ref, "", ErrorFatal, "compensation_mapping_unavailable", nil)
+	}
+	if err := capability.ValidateOutput(result.Output); err != nil {
+		return s.fail(ctx, ref, "", ErrorFatal, "invalid_compensation_result", err)
+	}
+	target, err := catalog.ParseRef(m.Compensate.Capability)
+	if err != nil {
+		return s.fail(ctx, ref, "", ErrorFatal, "invalid_compensator", err)
+	}
+	input, err := s.CompensationMapper.Map(ctx, *m.Compensate, result)
+	if err != nil {
+		return s.fail(ctx, ref, "", ErrorFatal, "compensation_mapping_failed", err)
+	}
+	key := ec.RunID + ":" + ec.NodeID + ":compensate:" + target.String()
+	_, err = s.Invoke(ctx, CapabilityRef{Name: target.Name, Version: target.Version}, input, key)
+	return err
+}
+
+func validatePorts(s *Service) error {
+	if s == nil || s.Catalog == nil || s.Authorizer == nil || s.Budget == nil || s.Limiter == nil || s.Providers == nil || s.Ledger == nil || s.Audit == nil {
+		return errors.New("broker: all call ports are required")
+	}
+	return nil
+}
+func (s *Service) finishFailure(ctx context.Context, ref CapabilityRef, key string, claim Invocation, class ErrorClass, code string, cause error) error {
+	if claim.Acquired && claim.Token != "" {
+		if err := s.Ledger.Fail(ctx, ref, key, claim.Token, class); err != nil {
+			cause = errors.Join(cause, err)
+			if class != ErrorPolicyDenied && class != ErrorFatal {
+				class, code = ErrorOutcomeUnknown, "idempotency_commit_failed"
+			}
+		}
+	}
+	return s.fail(ctx, ref, key, class, code, cause)
+}
+func (s *Service) fail(ctx context.Context, ref CapabilityRef, key string, class ErrorClass, code string, cause error) error {
+	if _, err := s.recordAudit(ctx, AuditRecord{Capability: capabilityName(ref), Outcome: string(class), ErrorCode: code, IdempotencyKey: key}); err != nil {
+		cause = errors.Join(cause, err)
+	}
+	return invocationError(class, code, cause)
+}
+func (s *Service) auditSuccess(ctx context.Context, ref CapabilityRef, key string, result Result) (Result, error) {
+	auditRef, err := s.recordAudit(ctx, AuditRecord{Capability: capabilityName(ref), Outcome: "succeeded", IdempotencyKey: key})
+	if err != nil || auditRef == "" {
+		class := ErrorRetryable
+		if result.SideEffect == SideEffectCommand {
+			class = ErrorOutcomeUnknown
+		}
+		return Result{}, invocationError(class, "audit_write_failed", err)
+	}
+	result.AuditRef = auditRef
+	result.Output = bytes.Clone(result.Output)
+	return result, nil
+}
+func (s *Service) recordAudit(ctx context.Context, event AuditRecord) (string, error) {
+	// Audit remains available if the provider consumed the invocation deadline.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	return s.Audit.Record(ctx, event)
+}
+func invocationError(class ErrorClass, code string, cause error) error {
+	return &InvocationError{Class: class, Code: code, Message: code, Cause: cause}
+}
+func capabilityName(ref CapabilityRef) string { return fmt.Sprintf("%s@%d", ref.Name, ref.Version) }
+func classifyProviderError(err error, m catalog.Manifest) (ErrorClass, string) {
+	var invocation *InvocationError
+	if errors.As(err, &invocation) && invocation.Validate() == nil {
+		return invocation.Class, invocation.Code
+	}
+	if m.SideEffect == "command" {
+		return ErrorOutcomeUnknown, "provider_outcome_unknown"
+	}
+	return ErrorRetryable, "provider_failed"
+}
+func inputFingerprint(raw json.RawMessage) ([32]byte, error) {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return [32]byte{}, err
+	}
+	normalized, err := json.Marshal(value)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(normalized), nil
+}

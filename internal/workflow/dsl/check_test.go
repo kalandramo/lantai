@@ -134,3 +134,19 @@ func TestHumanTaskTimeoutDefault(t *testing.T) {
 	}
 	t.Fatal("on_timeout.action=approve 必须被拒绝")
 }
+
+func TestHumanTaskSLAEscalationTargetIsOptional(t *testing.T) {
+	src := strings.Replace(base, "next: done}",
+		`next: ht}
+  - {id: ht, type: human_task, assignee: {role: legal}, form: f1, sla: {due: 1d}, on_timeout: {action: reject}, next: done}`, 1)
+	if fs := checkYAML(t, src); HasError(fs) {
+		t.Fatalf("省略 escalate_to 应合法: %s", findingCodes(fs))
+	}
+	src = strings.Replace(src, "action: reject", "action: escalate", 1)
+	for _, f := range checkYAML(t, src) {
+		if f.Code == "E011" && strings.Contains(f.Message, "escalate_to") {
+			return
+		}
+	}
+	t.Fatal("action: escalate 缺少 escalate_to 时必须报 E011")
+}

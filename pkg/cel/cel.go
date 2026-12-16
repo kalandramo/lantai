@@ -21,10 +21,11 @@ type Lite struct{}
 func NewLite() Lite { return Lite{} }
 
 // 允许作为表达式根的标识符（C5 §3 变量绑定）。
-//   inputs  触发输入        nodes 其它节点输出
-//   run     本次运行元信息   item  map/loop 当前元素
-//   loop    loop 轮次信息    env   仅发布期注入的只读常量（不含机密）
-//   has     存在性保护谓词
+//
+//	inputs  触发输入        nodes 其它节点输出
+//	run     本次运行元信息   item  map/loop 当前元素
+//	loop    loop 轮次信息    env   仅发布期注入的只读常量（不含机密）
+//	has     存在性保护谓词
 var allowedRoots = map[string]bool{
 	"inputs": true, "nodes": true, "run": true,
 	"item": true, "loop": true, "env": true, "has": true,

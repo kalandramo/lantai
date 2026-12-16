@@ -1,0 +1,244 @@
+{
+  "admission_delay_p95_ms": 5036.356708,
+  "arrival_rate_runs_per_second": 0,
+  "capability_tasks": 20000,
+  "correctness_passed": true,
+  "durable_messages": 10000,
+  "executable_runs": 10000,
+  "go_version": "go1.27.5",
+  "host_arch": "arm64",
+  "host_os": "darwin",
+  "latency_target_p95_ms": 200,
+  "latency_target_passed": false,
+  "measurement": "persisted task run_at to worker dispatch; includes ready backlog and poll wait; excludes Broker/provider execution; timestamps are never reset",
+  "pool_max_connections": 48,
+  "postgres": "PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "query_profile": [
+    {
+      "Query": "SELECT tenant_id::text, scheduler_weight, scheduler_current_weight FROM cp.tenants WHERE status = 'active' ORDER BY tenant_id FOR UPDATE;",
+      "Calls": 20137,
+      "Errors": 1,
+      "TotalMillis": 325150.0057129993,
+      "MaximumMillis": 490.54725
+    },
+    {
+      "Query": "commit",
+      "Calls": 190673,
+      "Errors": 0,
+      "TotalMillis": 104406.45198600044,
+      "MaximumMillis": 202.857041
+    },
+    {
+      "Query": "-- name: SetLocalTenant :exec SELECT set_config('lantai.tenant_id', $1::text, true)",
+      "Calls": 200538,
+      "Errors": 0,
+      "TotalMillis": 104114.80662100173,
+      "MaximumMillis": 202.808584
+    },
+    {
+      "Query": "begin",
+      "Calls": 150676,
+      "Errors": 1,
+      "TotalMillis": 79766.86870399886,
+      "MaximumMillis": 202.8175
+    },
+    {
+      "Query": "begin read only",
+      "Calls": 40000,
+      "Errors": 0,
+      "TotalMillis": 21836.393761999836,
+      "MaximumMillis": 202.742042
+    },
+    {
+      "Query": "-- name: UpdateRunSnapshot :execrows UPDATE wf.runs SET context = $1, last_event_seq = $2, version = version + 1, updated_at = $3 WHERE tenant_id = $4 AND run_id = $5 AND version =",
+      "Calls": 30000,
+      "Errors": 0,
+      "TotalMillis": 18714.08573699998,
+      "MaximumMillis": 203.495584
+    },
+    {
+      "Query": "-- name: StartNodeExecution :exec INSERT INTO wf.node_executions ( tenant_id, run_id, node_id, iteration_key, attempt, state, started_at ) VALUES ( $1, $2, $3, '', $4, 'Running', $",
+      "Calls": 30000,
+      "Errors": 0,
+      "TotalMillis": 18396.99313800008,
+      "MaximumMillis": 201.267875
+    },
+    {
+      "Query": "-- name: InsertRunEvent :exec INSERT INTO wf.run_events ( tenant_id, run_id, seq, created_at, type, schema_version, payload, prev_hash, hash ) VALUES ( $1, $2, $3, $4, $5, $6, $7, ",
+      "Calls": 30000,
+      "Errors": 0,
+      "TotalMillis": 18202.79485900015,
+      "MaximumMillis": 202.063458
+    },
+    {
+      "Query": "-- name: FinishNodeExecution :exec UPDATE wf.node_executions SET state = $1, finished_at = $2, error_class = $3, error_message = $4 WHERE tenant_id = $5 AND run_id = $6 AND node_id",
+      "Calls": 30000,
+      "Errors": 0,
+      "TotalMillis": 17646.15098899993,
+      "MaximumMillis": 201.934542
+    },
+    {
+      "Query": "-- name: CanonicalRunEventPayload :one SELECT CAST(CAST($1 AS jsonb) AS text) FROM wf.runs WHERE tenant_id = $2 AND run_id = $3",
+      "Calls": 30000,
+      "Errors": 0,
+      "TotalMillis": 16424.712403999958,
+      "MaximumMillis": 202.687708
+    },
+    {
+      "Query": "-- name: ClaimTenantTasks :many UPDATE wf.tasks t SET lease_owner = $1, lease_until = clock_timestamp() + $2::interval WHERE t.tenant_id = $3 AND t.task_id IN ( SELECT st.task_id F",
+      "Calls": 20135,
+      "Errors": 1,
+      "TotalMillis": 16034.437931000066,
+      "MaximumMillis": 201.114583
+    },
+    {
+      "Query": "-- name: LastRunEventHash :one SELECT hash FROM wf.run_events WHERE tenant_id = $1 AND run_id = $2 ORDER BY seq DESC LIMIT 1",
+      "Calls": 30000,
+      "Errors": 0,
+      "TotalMillis": 15652.06653999998,
+      "MaximumMillis": 201.054875
+    },
+    {
+      "Query": "-- name: LockPendingOutbox :many SELECT outbox_id, topic, payload FROM wf.outbox WHERE tenant_id = $1 AND published_at IS NULL ORDER BY created_at, outbox_id LIMIT $2 FOR UPDATE SK",
+      "Calls": 20133,
+      "Errors": 0,
+      "TotalMillis": 14882.231009000076,
+      "MaximumMillis": 200.99925
+    },
+    {
+      "Query": "BATCH (3 statements)",
+      "Calls": 20136,
+      "Errors": 0,
+      "TotalMillis": 13908.261278999935,
+      "MaximumMillis": 203.555042
+    },
+    {
+      "Query": "-- name: SetRunState :exec UPDATE wf.runs SET state = $1, updated_at = $2 WHERE tenant_id = $3 AND run_id = $4",
+      "Calls": 20000,
+      "Errors": 0,
+      "TotalMillis": 12347.61477500006,
+      "MaximumMillis": 201.638959
+    },
+    {
+      "Query": "-- name: RecordCapabilityInvocation :exec INSERT INTO wf.capability_invocations ( tenant_id, capability, idempotency_key, status, created_at ) VALUES ( $1, $2, $3, 'pending', $4 ) ",
+      "Calls": 20000,
+      "Errors": 0,
+      "TotalMillis": 12265.380872999922,
+      "MaximumMillis": 200.99775
+    },
+    {
+      "Query": "-- name: RenewTaskLease :one UPDATE wf.tasks SET lease_until = clock_timestamp() + $1::interval WHERE tenant_id = $2 AND task_id = $3 AND run_id = $4 AND node_id = $5 AND attempt =",
+      "Calls": 20000,
+      "Errors": 0,
+      "TotalMillis": 12234.25450199993,
+      "MaximumMillis": 200.873667
+    },
+    {
+      "Query": "-- name: EnqueueTask :exec INSERT INTO wf.tasks ( task_id, tenant_id, run_id, node_id, iteration_key, attempt, queue, payload, run_at, created_at ) VALUES ( $1, $2, $3, $4, '', $5,",
+      "Calls": 20000,
+      "Errors": 0,
+      "TotalMillis": 12187.151042999987,
+      "MaximumMillis": 201.8755
+    },
+    {
+      "Query": "-- name: LoadRunForTask :one SELECT context, version, last_event_seq, flow_version, workspace_id, state, policy_ver, principal, execution_context FROM wf.runs WHERE tenant_id = $1 ",
+      "Calls": 20000,
+      "Errors": 0,
+      "TotalMillis": 12034.844542000033,
+      "MaximumMillis": 202.377667
+    },
+    {
+      "Query": "-- name: LockPendingSignals :many SELECT s.signal_id, s.run_id, s.name, s.dedup_key, s.payload, s.received_at FROM wf.signals AS s JOIN wf.runs AS r ON r.tenant_id = s.tenant_id AN",
+      "Calls": 20135,
+      "Errors": 0,
+      "TotalMillis": 10987.831304999963,
+      "MaximumMillis": 202.657792
+    },
+    {
+      "Query": "SELECT fv.definition FROM cp.flows AS f JOIN cp.flow_versions AS fv ON fv.tenant_id = f.tenant_id AND fv.flow_id = f.flow_id WHERE f.tenant_id = $1::uuid AND f.workspace_id = $2::u",
+      "Calls": 20000,
+      "Errors": 0,
+      "TotalMillis": 10766.00167599999,
+      "MaximumMillis": 203.504916
+    },
+    {
+      "Query": "-- name: CompleteTask :execrows DELETE FROM wf.tasks WHERE tenant_id = $1 AND task_id = $2 AND run_id = $3 AND node_id = $4 AND attempt = $5 AND lease_owner = $6 AND lease_until = ",
+      "Calls": 20000,
+      "Errors": 0,
+      "TotalMillis": 10637.743321999997,
+      "MaximumMillis": 200.660166
+    },
+    {
+      "Query": "-- name: LockDueTimers :many SELECT timer_id, run_id, node_id, iteration_key, kind, fire_at FROM wf.timers WHERE tenant_id = $1 AND fired_at IS NULL AND fire_at \u003c= clock_timestamp(",
+      "Calls": 20135,
+      "Errors": 0,
+      "TotalMillis": 10276.010341999994,
+      "MaximumMillis": 201.436875
+    },
+    {
+      "Query": "-- name: InsertRun :exec INSERT INTO wf.runs ( tenant_id, run_id, workspace_id, flow_id, flow_version, policy_ver, execution_context, state, context, trigger_id, principal, created",
+      "Calls": 10000,
+      "Errors": 0,
+      "TotalMillis": 6592.052122000015,
+      "MaximumMillis": 201.12025
+    },
+    {
+      "Query": "-- name: PublishOutbox :exec INSERT INTO wf.outbox ( outbox_id, tenant_id, topic, payload, created_at ) VALUES ( $1, $2, $3, $4, $5 ) ON CONFLICT (outbox_id) DO NOTHING",
+      "Calls": 10000,
+      "Errors": 0,
+      "TotalMillis": 5074.343332000015,
+      "MaximumMillis": 203.468666
+    },
+    {
+      "Query": "-- name: MarkOutboxPublished :execrows UPDATE wf.outbox SET published_at = clock_timestamp() WHERE tenant_id = $1 AND outbox_id = $2 AND published_at IS NULL",
+      "Calls": 10000,
+      "Errors": 0,
+      "TotalMillis": 4901.388363999972,
+      "MaximumMillis": 3.465334
+    }
+  ],
+  "query_profile_instrumentation": true,
+  "queue_delay_max_ms": 11481.236,
+  "queue_delay_p50_ms": 9345.63,
+  "queue_delay_p95_ms": 11256.837,
+  "queue_delay_p99_ms": 11422.298,
+  "recorded_at": "2026-12-15T20:58:54.093649Z",
+  "replay_seconds": 1.026435291,
+  "replayed_runs": 10000,
+  "resident_runs": 100000,
+  "rls_enforced": true,
+  "seed_seconds": 36.209851709,
+  "tasks_per_second": 757.9668342675996,
+  "tenants": [
+    {
+      "published": 5715,
+      "runs": 57144,
+      "succeeded": 5715,
+      "tasks_remaining": 0,
+      "waiting": 51429
+    },
+    {
+      "published": 2857,
+      "runs": 28571,
+      "succeeded": 2857,
+      "tasks_remaining": 0,
+      "waiting": 25714
+    },
+    {
+      "published": 1428,
+      "runs": 14285,
+      "succeeded": 1428,
+      "tasks_remaining": 0,
+      "waiting": 12857
+    }
+  ],
+  "throughput_target_exercised": true,
+  "throughput_target_passed": false,
+  "throughput_target_tasks_per_second": 3000,
+  "waiting_runs": 90000,
+  "worker_concurrency": 32,
+  "worker_errors": 0,
+  "worker_poll_ms": 100,
+  "worker_poll_policy": "idle-only",
+  "workload_seconds": 26.386378791
+}

@@ -72,7 +72,7 @@ func TestApplyTransitionPostgresAtomicityAndTenantRLS(t *testing.T) {
 	workspaceID := "c3000000-0000-4000-8000-000000000003"
 	runID := "d4000000-0000-4000-8000-000000000004"
 	flowID := "e5000000-0000-4000-8000-000000000005"
-	at := time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
+	at := time.Now().UTC()
 	_, err = admin.Exec(ctx, `INSERT INTO wf.runs
 		(tenant_id,run_id,workspace_id,flow_id,flow_version,policy_ver,state,trigger_id,principal,created_at,updated_at)
 		VALUES ($1,$2,$3,$4,1,'policy-1','Pending','integration', '{}'::jsonb,$5,$5)`, tenantID, runID, workspaceID, flowID, at)
@@ -141,6 +141,19 @@ func TestApplyTransitionPostgresAtomicityAndTenantRLS(t *testing.T) {
 		}
 	}
 	verifyCommitted(state, 1, 1, 1)
+	replayEC := ec
+	replayEC.RunID = runID
+	replayCtx, err := execctx.Inject(ctx, replayEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadRunEvents(replayCtx, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Seq != 1 || events[0].Type != string(interpreter.EvRunStarted) || events[0].SchemaVersion != 0 {
+		t.Fatalf("legacy event read projection mismatch: %+v", events)
+	}
 	if _, err := admin.Exec(ctx, `INSERT INTO wf.signals
 		(signal_id,tenant_id,run_id,name,dedup_key,payload,received_at)
 		VALUES (gen_random_uuid(),$1,$2,'approval','integration','{}'::jsonb,$3)`, tenantID, runID, at); err != nil {
