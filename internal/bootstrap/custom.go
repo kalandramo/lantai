@@ -18,6 +18,7 @@ import (
 	"github.com/kalandramo/bald/middleware/bundle"
 
 	"github.com/kalandramo/lantai/internal/platform"
+	triggerv1 "github.com/kalandramo/lantai/internal/platform/triggerv1"
 )
 
 // customOptions 返回应用自定义接线，生成物在 Options() 末尾展开它：追加
@@ -27,11 +28,61 @@ import (
 func customOptions(role string) []app.Option {
 	if role == "workflow-engine" {
 		// 本角色有 gRPC 面：拦截器链按契约段构造（newGRPCChain）。
+		triggerService := platform.NewDeferredChannelTriggerService()
 		return []app.Option{
+			app.StrictContract("db", "internal", "nats"),
 			api.WithGRPCOptionsContract(newGRPCChain),
+			app.WithGRPC(func(server *grpc.Server) {
+				triggerv1.RegisterWorkflowTriggerServiceServer(server, triggerService)
+			}),
 			mech.Components(platform.NewWorkflowRuntimeComponent(platform.WorkflowRuntimeConfig{
+				TriggerService: triggerService,
 				OnCycleFailure: func(err error) {
 					baldlog.Error(context.Background(), "workflow worker cycle failed", "error", err)
+				},
+			})),
+		}
+	}
+	if role == "channel-gateway" {
+		ingress := platform.NewDeferredChannelIngressService()
+		webhookProxy := platform.NewFeishuWebhookProxy()
+		return []app.Option{
+			app.StrictContract("channel", "db", "deno", "feishu", "internal", "tenant", "workspace"),
+			// generated HTTP contract hook is a placeholder; replace it with the
+			// loopback Feishu proxy owned by this role.
+			app.WithHTTP(nil),
+			app.WithHTTP(webhookProxy),
+			api.WithGRPCOptionsContract(newGRPCChain),
+			app.WithGRPC(func(server *grpc.Server) {
+				triggerv1.RegisterWorkflowTriggerServiceServer(server, ingress)
+			}),
+			mech.Components(platform.NewChannelGatewayRuntimeComponent(platform.ChannelGatewayRuntimeConfig{
+				Ingress:           ingress,
+				FileWorkerFactory: platform.NewChannelFileWorkerFromEnvironment,
+				OnCycleFailure: func(err error) {
+					baldlog.Error(context.Background(), "channel outbox cycle failed", "error", err)
+				},
+			}), platform.NewFeishuLongConnectionComponent(platform.FeishuLongConnectionConfig{
+				WebhookProxy: webhookProxy,
+				OnFailure: func(err error) {
+					baldlog.Error(context.Background(), "Feishu long connection adapter failed", "error", err)
+				},
+			})),
+		}
+	}
+	if role == "egress-proxy" {
+		proxy := platform.NewDeferredEgressProxy()
+		return []app.Option{
+			app.StrictContract("db", "egress", "internal"),
+			// The generated HTTP contract is a placeholder router. The egress
+			// component owns the CONNECT surface and is installed after its
+			// certificate and token verifier are ready.
+			app.WithHTTP(nil),
+			app.WithHTTP(proxy),
+			mech.Components(platform.NewEgressProxyComponent(platform.EgressProxyComponentConfig{
+				Handler: proxy,
+				OnFailure: func(err error) {
+					baldlog.Error(context.Background(), "egress proxy audit failure", "error", err)
 				},
 			})),
 		}

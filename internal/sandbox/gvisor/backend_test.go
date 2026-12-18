@@ -59,7 +59,7 @@ func TestCreateWritesIsolatedDenyAllOCIConfigAndDestroyRemovesBundle(t *testing.
 	if !cfg.Root.Readonly || cfg.Root.Path != rootfs {
 		t.Fatalf("root config = %+v", cfg.Root)
 	}
-	if cfg.Linux.Resources.Memory.Limit != 64<<20 || cfg.Linux.Resources.CPU.Quota != 250000 || cfg.Linux.Resources.Pids.Limit != 12 {
+	if cfg.Linux.Resources.Memory.Limit != 64<<20 || cfg.Linux.Resources.CPU.Quota != 250000 || cfg.Linux.Resources.CPU.Period != 1_000_000 || cfg.Linux.Resources.Pids.Limit != 12 {
 		t.Fatalf("OCI resource limits = %+v", cfg.Linux.Resources)
 	}
 	if len(cfg.Process.Rlimits) != 1 || cfg.Process.Rlimits[0].Type != "RLIMIT_NOFILE" || cfg.Process.Rlimits[0].Hard != 48 || cfg.Process.Rlimits[0].Soft != 48 {

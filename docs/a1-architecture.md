@@ -256,7 +256,7 @@ triggers:
   - id: feishu_upload
     type: channel.message
     channel: feishu
-    when: "message.has_file && message.mentions_bot"
+    when: "trigger.message.has_file == true && trigger.message.mentions_bot == true"
 inputs:
   file: "${trigger.message.files[0]}"
 nodes:
@@ -453,7 +453,8 @@ CREATE TABLE outbox   (...);           -- 待发布事件
 
 - 一等实体，包含：任务内容、表单 Schema、受理人（用户、角色、动态表达式）、SLA、升级链、委托、会签或或签。
 - 通过渠道推送审批卡片，回调进入 Channel Gateway，转成 Signal。
-- 审批人身份必须经由渠道身份映射到平台 Principal，不能信任卡片中的自报用户名。
+- 卡片按钮使用一次性签名令牌，绑定当前受理人和目标人工任务；回调进入 Channel Gateway 后以持久 Signal 交给 Workflow Engine。
+- 审批人身份必须经由渠道身份映射到平台 Principal，不能信任卡片中的自报用户名；Engine 消费前重验任务状态和受理人。
 - 超时默认策略为"升级"或"拒绝"，不得默认通过。
 
 ### 7.8 为什么不是直接用 Temporal
@@ -657,7 +658,7 @@ type InboundEvent struct {
 
 ### 10.4 适配器形态
 
-- 官方适配器：首批只做飞书（钉钉、企业微信、Slack、Teams 进需求池，不排期），以 TS 实现，运行在 Plugin Host 中（因为各平台 SDK 以 JS 为主）。
+- 官方适配器：首批只做飞书（钉钉、企业微信、Slack、Teams 进需求池，不排期），以 TS 实现，运行在 Plugin Host 中（因为各平台 SDK 以 JS 为主）。入站支持部署用 Webhook；本地开发可选由应用主动建立的长连接，两者进入同一 Gateway 处理管线。
 - 自定义适配器：用户可以上传（例如接入内部 IM），实现统一的 `ChannelAdapter` 协议，运行在沙箱中，只能访问其被授权的渠道密钥。
 - Gateway 内核（去重、路由、限流、重试）在 Go，保证高吞吐与一致性。
 
@@ -1166,7 +1167,7 @@ func (s *EffectScope) Close(ctx context.Context) error {
 - 模板与连接器市场（审核流程）。
 - Supervisor 多 Agent（受控）。
 - Python 运行时，microVM 沙箱档位，BYOK，单元化部署。
-- Temporal 后端适配（视规模需要）。
+- Temporal Workflow Port adapter（G2 已裁决为首个生产后端；纳入 P1，完成部署、租户隔离、恢复与投影一致性门禁后方可用于生产）。
 - 自助化的成本与容量报表。
 
 **需求池（已确认但未排期）**：钉钉、企微适配器及身份映射/SSO/SCIM，Python 运行时，第三方插件市场分账。详见 B1 A1.2 与 B1 §WBS。

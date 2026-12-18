@@ -47,6 +47,7 @@ func TestResolveAllowedFailsClosed(t *testing.T) {
 		wantErr   bool
 	}{
 		{name: "public allowed", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}},
+		{name: "public IPv6 allowed", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("2606:4700:4700::1111")}}},
 		{name: "unlisted hostname", host: "other.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, wantErr: true},
 		{name: "unlisted port", host: "api.example.com", port: 80, addresses: []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, wantErr: true},
 		{name: "private IPv4", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("10.0.0.8")}}, wantErr: true},
@@ -58,6 +59,13 @@ func TestResolveAllowedFailsClosed(t *testing.T) {
 		{name: "documentation IPv6", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("2001:db8::1")}}, wantErr: true},
 		{name: "IPv4-mapped metadata", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("::ffff:169.254.169.254")}}, wantErr: true},
 		{name: "IPv6 translation range", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("64:ff9b::a9fe:a9fe")}}, wantErr: true},
+		{name: "NAT64 translation prefix", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("64:ff9b::808:808")}}, wantErr: true},
+		{name: "NAT64 local translation prefix", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("64:ff9b:1::808:808")}}, wantErr: true},
+		{name: "IPv6 benchmarking prefix", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("2001:2::1")}}, wantErr: true},
+		{name: "IPv6 discard-only prefix", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("100::1")}}, wantErr: true},
+		{name: "IPv6 dummy prefix", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("100:0:0:1::1")}}, wantErr: true},
+		{name: "IPv6 SRv6 prefix", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("5f00::1")}}, wantErr: true},
+		{name: "deprecated IPv6 ORCHID prefix", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("2001:10::1")}}, wantErr: true},
 		{name: "mixed DNS answer", host: "api.example.com", port: 443, addresses: []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}, {IP: net.ParseIP("10.0.0.1")}}, wantErr: true},
 	}
 	for _, tt := range tests {
@@ -76,6 +84,32 @@ func TestResolveAllowedFailsClosed(t *testing.T) {
 				t.Fatal("allowed target resolved to no addresses")
 			}
 		})
+	}
+}
+
+type recordingDialer struct {
+	network string
+	address string
+}
+
+func (d *recordingDialer) DialContext(_ context.Context, network, address string) (net.Conn, error) {
+	d.network, d.address = network, address
+	return nil, errors.New("test dial stop")
+}
+
+func TestDialPinnedUsesResolvedAddressInsteadOfHostname(t *testing.T) {
+	p, err := New(validConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialer := &recordingDialer{}
+	p.cfg.Dialer = dialer
+	_, err = p.dialPinned(baseContext(), 443, []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}})
+	if err == nil {
+		t.Fatal("expected the recording dialer to stop the connection")
+	}
+	if dialer.network != "tcp" || dialer.address != "93.184.216.34:443" {
+		t.Fatalf("dial target = %s %q, want pinned IP literal", dialer.network, dialer.address)
 	}
 }
 

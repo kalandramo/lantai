@@ -21,12 +21,28 @@ var domainOptionsWorkflowEngine = []api.Option{
 	// （该角色不承载业务域。）
 }
 
+// domainOptionsChannelGateway 是角色 channel-gateway 承载的业务域（meta.roles.domains
+// 驱动；清单序 = 域装配次序 = AppSpec.domains 声明序）。
+var domainOptionsChannelGateway = []api.Option{
+	// （该角色不承载业务域。）
+}
+
+// domainOptionsEgressProxy 是角色 egress-proxy 承载的业务域（meta.roles.domains
+// 驱动；清单序 = 域装配次序 = AppSpec.domains 声明序）。
+var domainOptionsEgressProxy = []api.Option{
+	// （该角色不承载业务域。）
+}
+
 // domainOptionsForRole 按角色选域清单；未知角色返回 nil，由 Options 的
 // default 分支拒绝启动（角色名写错必须是启动期错误）。
 func domainOptionsForRole(role string) []api.Option {
 	switch role {
 	case "workflow-engine":
 		return domainOptionsWorkflowEngine
+	case "channel-gateway":
+		return domainOptionsChannelGateway
+	case "egress-proxy":
+		return domainOptionsEgressProxy
 	}
 	return nil
 }

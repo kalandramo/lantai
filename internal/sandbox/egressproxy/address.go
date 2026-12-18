@@ -5,9 +5,9 @@ import (
 	"net/netip"
 )
 
-// Only routable IPv4 and ordinary global IPv6 are candidates. Reject transition
-// mechanisms as well: their embedded address can otherwise target IPv4 internals.
-// Sources: IANA IPv4/IPv6 Special-Purpose Address Registries (checked 2026-12-16).
+// Only routable IPv4 and ordinary global IPv6 are candidates. Reject translation
+// and transition mechanisms as well: embedded addresses can target IPv4 internals.
+// The IPv6 exceptions track the IANA Special-Purpose Address Registry.
 // Azure's virtual platform address is public-looking but is not tenant egress.
 var blockedPrefixes = [...]netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -24,10 +24,16 @@ var blockedPrefixes = [...]netip.Prefix{
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:2::/48"),
 	netip.MustParsePrefix("2001:20::/28"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("100:0:0:1::/64"),
 	netip.MustParsePrefix("2002::/16"),
 	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("5f00::/16"),
 }
 
 var globalIPv6 = netip.MustParsePrefix("2000::/3")

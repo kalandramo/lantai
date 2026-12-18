@@ -12,17 +12,25 @@ type Role string
 const (
 	// RoleWorkflowEngine 是角色 "workflow-engine"。
 	RoleWorkflowEngine Role = "workflow-engine"
+	// RoleChannelGateway 是角色 "channel-gateway"。
+	RoleChannelGateway Role = "channel-gateway"
+	// RoleEgressProxy 是角色 "egress-proxy"。
+	RoleEgressProxy Role = "egress-proxy"
 )
 
 // roleNames 是可用角色清单（声明序）：错误信息与文档共用同一份，不另写一遍。
 var roleNames = []string{
 	"workflow-engine",
+	"channel-gateway",
+	"egress-proxy",
 }
 
 // Roles 返回本应用声明的全部角色（声明序）。
 func Roles() []Role {
 	return []Role{
 		RoleWorkflowEngine,
+		RoleChannelGateway,
+		RoleEgressProxy,
 	}
 }
 
@@ -33,6 +41,10 @@ func Roles() []Role {
 func ParseRole(s string) (Role, error) {
 	switch Role(s) {
 	case RoleWorkflowEngine:
+		return Role(s), nil
+	case RoleChannelGateway:
+		return Role(s), nil
+	case RoleEgressProxy:
 		return Role(s), nil
 	}
 	return "", fmt.Errorf("BALD-E302: unknown role %q; available roles: %s", s, strings.Join(roleNames, ", "))

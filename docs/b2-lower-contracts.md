@@ -369,12 +369,15 @@ message CardAction {
   string signal_name = 4;         // 网关在发卡片时写入，回调时据此投递 Signal
   string signal_dedup_key = 5;
   string run_id = 6;
+  bytes  action_token = 7;         // 一次性签名凭证；旧卡片缺失时拒绝
 }
 ```
 
 CEL 的 `trigger.message.has_file`、`mentions_bot`、`files[0]` 与上表字段一一对应。**`trigger.principal` 来自 `Sender.principal_id`，不是渠道自报的用户名**（C4 `human_tasks.decided_by` 同理）。
 
 ## 3. 入站处理流程
+
+上表步骤 1–4 与 9 描述部署环境的 Webhook 传输。A5 P0-CR-26 另批准本地开发可使用飞书官方 SDK 长连接：建连由应用主动发起，SDK完成连接鉴权后将事件交给相同的步骤 5–8；长连接没有 HTTP challenge/ACK，也不支持回调订阅。事件处理器应在 3 秒内完成持久接收，随后由 outbox 异步派发。两种传输不得各自实现去重、标准化或触发语义。
 
 | 步 | 动作 | 失败处理 |
 |---|---|---|
@@ -426,6 +429,8 @@ CEL 的 `trigger.message.has_file`、`mentions_bot`、`files[0]` 与上表字段
 - 渠道用户 → 平台 Principal 的绑定由租户管理员或 SSO 流程建立（SCIM 在 P2）。
 - **未绑定用户**：`Sender.mapped=false`。流程是否允许未绑定用户触发，由触发器 `when` 或策略决定；**默认拒绝**，网关回复"未授权"提示卡片，不创建 Run。
 - 审批类人工任务的 `decided_by` 必须是已映射的 Principal；未映射的卡片点击视为无效，不投递 Signal。
+
+卡片回调携带由 Lantai 签发的 `action_token`。令牌绑定 tenant/workspace、Run、human task、当前受理 Principal、action key、Signal 去重身份、决策和有效期。workflow-engine 消费前重新核验任务状态与当前受理人；只接受一个动作，token 哈希、Signal 和渠道 receipt 在事务内原子写入。信号 worker 使用现有 `task.completed` 转换推进人工任务，C10 持久事件仍为 `human_task.completed`。按钮动作的 `value_json` 当前限空对象；表单字段开放前必须接入表单 Schema 校验。详细决议见 P0-CR-28。
 
 ## 5. "伪渠道"契约测试（对应风险 R12）
 

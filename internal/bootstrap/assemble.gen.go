@@ -8,6 +8,8 @@ package bootstrap
 
 import (
 	"context"
+
+	apiserver "github.com/kalandramo/lantai/internal/platform"
 	"google.golang.org/grpc"
 
 	"github.com/kalandramo/bald/api"
@@ -41,6 +43,21 @@ func Options(role Role) []app.Option {
 		// 域清单仍按字符串选（domains.gen.go 与 gen domain 共写，签名未动）：
 		// 这里只做一次显式转换，不把 Role 类型漏进去。
 		opts = append(opts, domainOptionsForRole(string(role))...)
+	case RoleChannelGateway:
+		opts = append(opts, app.WithGRPC(registerGRPCService))
+		// HTTP 面按契约钩子出（apiserver.NewRouter 读 server.http.middleware 段）。
+		opts = append(opts, api.WithHTTPContract(apiserver.NewRouter))
+		opts = append(opts, app.WithHealth(healthChecker))
+		// 域清单仍按字符串选（domains.gen.go 与 gen domain 共写，签名未动）：
+		// 这里只做一次显式转换，不把 Role 类型漏进去。
+		opts = append(opts, domainOptionsForRole(string(role))...)
+	case RoleEgressProxy:
+		// HTTP 面按契约钩子出（apiserver.NewRouter 读 server.http.middleware 段）。
+		opts = append(opts, api.WithHTTPContract(apiserver.NewRouter))
+		opts = append(opts, app.WithHealth(healthChecker))
+		// 域清单仍按字符串选（domains.gen.go 与 gen domain 共写，签名未动）：
+		// 这里只做一次显式转换，不把 Role 类型漏进去。
+		opts = append(opts, domainOptionsForRole(string(role))...)
 	default:
 		// 未知角色返回 nil：MustServe 以空装配失败。角色名写错必须是启动期
 		// 错误，不能静默退化成首角色的装配。
@@ -63,6 +80,10 @@ func configFileForRole(role string) string {
 	switch role {
 	case "workflow-engine":
 		return "configs/lantai-workflow-engine.yaml"
+	case "channel-gateway":
+		return "configs/lantai-channel-gateway.yaml"
+	case "egress-proxy":
+		return "configs/lantai-egress-proxy.yaml"
 	}
 	return ""
 }

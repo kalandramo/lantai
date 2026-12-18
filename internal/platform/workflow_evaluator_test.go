@@ -25,3 +25,23 @@ func TestWorkflowEvaluatorBuildsDeterministicActivation(t *testing.T) {
 		t.Fatal("expected amount > attempt to evaluate true")
 	}
 }
+
+func TestWorkflowEvaluatorReadsDurableChannelTriggerEnvelope(t *testing.T) {
+	runtime, err := cel.NewRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eval := workflowEvaluator{runtime: runtime}
+	inputs := map[string]any{"$lantai_trigger": map[string]any{"message": map[string]any{"has_file": true}}, "inputs": map[string]any{"enabled": true}}
+	raw, err := json.Marshal(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := eval.EvalBool("trigger.message.has_file && inputs.enabled", interpreter.Scope{Inputs: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got {
+		t.Fatal("channel trigger activation did not expose trigger and inputs")
+	}
+}

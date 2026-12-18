@@ -22,12 +22,13 @@ func NewLite() Lite { return Lite{} }
 
 // 允许作为表达式根的标识符（C5 §3 变量绑定）。
 //
-//	inputs  触发输入        nodes 其它节点输出
+//	inputs  流程输入        trigger 入站触发事件
+//	nodes  其它节点输出
 //	run     本次运行元信息   item  map/loop 当前元素
 //	loop    loop 轮次信息    env   仅发布期注入的只读常量（不含机密）
 //	has     存在性保护谓词
 var allowedRoots = map[string]bool{
-	"inputs": true, "nodes": true, "run": true,
+	"inputs": true, "trigger": true, "nodes": true, "run": true,
 	"item": true, "loop": true, "env": true, "has": true,
 }
 
@@ -104,7 +105,7 @@ func checkRoots(expr string) error {
 			continue
 		}
 		if !allowedRoots[id] {
-			return fmt.Errorf("未知的根标识符 %q（允许：inputs/nodes/run/item/loop/env/has）", id)
+			return fmt.Errorf("未知的根标识符 %q（允许：inputs/trigger/nodes/run/item/loop/env/has）", id)
 		}
 	}
 	return nil

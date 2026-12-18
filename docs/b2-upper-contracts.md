@@ -85,7 +85,7 @@
 
 - **背景**：B1 §0.3 Q1 建议采用，已确认。
 - **决议**：各服务进程通过 `appspec.json` 与 bald 的 `app.MustRun`、contract Provider 装配；只用其装配、错误模型、多租户存储契约、审计契约、中间件链、健康检查。**不用** bald 的 `workflow`（argo）包。
-- **依赖对象与版本**：2026-12-16 起，bald `v0.82.2` 根模块承担 app、api、contextx、mech、middleware、health、log、store 等包；AppSpec 生成器固定 CLI `v0.27.0`。bconf 仍是独立模块，固定到 `v0.36.0`。旧的 bald 子模块包路径已并入根模块，go.mod 不得同时保留这些重叠子模块版本，以免触发 ambiguous import。
+- **依赖对象与版本**：2026-12-17 起，bald `v0.83.0` 根模块承担 app、api、contextx、mech、middleware、health、log、store 等包；AppSpec 生成器固定 CLI `v0.27.1`。bconf 仍是独立模块，固定到 `v0.36.1`。旧的 bald 子模块包路径已并入根模块，go.mod 不得同时保留这些重叠子模块版本，以免触发 ambiguous import。
 - **import 面约束**：业务代码只有 `internal/platform` 可以 import bald 运行时契约（当前只用 `bald/api`），`internal/execctx` 只允许 `bald/contextx`；生成器拥有的 `internal/bootstrap` 按 P0-CR-09 可按需 import bald 包。其余业务包导入 bald 由 dep-check 阻断。
 - **代价**：引入对 bald 根模块及 CLI 配套版本的耦合；bald 的 workflow/argo 仍不纳入 Lantai。
 - **护栏**：C15 §8、F8、C4 §3；`execctx` 只 import `bald/contextx`（C15 §8）；控制面租户注入行为需由 `TestRegisterTenantCalledAtBootstrap` 与 `TestControlPlaneDTOTenantFieldInjected` 验证。

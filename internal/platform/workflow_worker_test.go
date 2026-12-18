@@ -2,8 +2,11 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/kalandramo/lantai/internal/workflow/engine"
 )
 
@@ -29,6 +32,69 @@ func TestNewWorkflowWorkerComponentBuildsInterpreterAndResolver(t *testing.T) {
 	}
 	if component == nil {
 		t.Fatal("worker component is nil")
+	}
+}
+
+func TestWorkflowWorkerOutlivesStartHookContext(t *testing.T) {
+	db := &testCycleFailureDB{started: make(chan struct{}, 1), release: make(chan struct{})}
+	failures := make(chan error, 1)
+	component, err := NewWorkflowWorkerComponent(WorkflowWorkerConfig{
+		DB: db, Publisher: testOutboxPublisher{}, WorkerID: "worker-1", PolicyVersion: "policy-1",
+		PollInterval: time.Millisecond, OnCycleFailure: func(err error) {
+			select {
+			case failures <- err:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithCancel(context.Background())
+	if err := component.Start(parent); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stopCtx, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if err := component.Dispose(stopCtx); err != nil {
+			t.Errorf("dispose workflow worker: %v", err)
+		}
+	})
+	select {
+	case <-db.started:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("workflow worker did not begin its first cycle")
+	}
+	cancel() // Bald cancels the component Start hook context after Start returns.
+	close(db.release)
+	select {
+	case err := <-failures:
+		if err == nil {
+			t.Fatal("worker reported an empty cycle failure")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("workflow worker stopped with the Start hook context")
+	}
+}
+
+type testCycleFailureDB struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (db *testCycleFailureDB) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) {
+	select {
+	case db.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-db.release:
+		return nil, errors.New("injected worker cycle failure")
 	}
 }
 

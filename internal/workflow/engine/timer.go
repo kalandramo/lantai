@@ -16,6 +16,7 @@ var (
 	ErrInvalidTimerBatch = errors.New("engine: invalid timer batch size")
 	ErrNilTimerFirer     = errors.New("engine: nil timer firer")
 	ErrTimerNotPending   = errors.New("engine: timer is no longer pending")
+	ErrTimerDeferred     = errors.New("engine: timer deferred for an earlier human task action")
 )
 
 const maxDueTimerBatch = 100
@@ -84,7 +85,18 @@ func ProcessDueTimers(ctx context.Context, db TransactionSource, fire TimerFirer
 			if rows != 1 {
 				return ErrTimerNotPending
 			}
-			if err := fire(opCtx, tx, timer); err != nil {
+			if err := fire(opCtx, tx, timer); errors.Is(err, ErrTimerDeferred) {
+				rows, resetErr := q.UnmarkTimerFired(opCtx, store.UnmarkTimerFiredParams{
+					TenantID: tenantID, TimerID: row.TimerID,
+				})
+				if resetErr != nil {
+					return resetErr
+				}
+				if rows != 1 {
+					return ErrTimerNotPending
+				}
+				continue
+			} else if err != nil {
 				return fmt.Errorf("fire timer %s: %w", timer.TimerID, err)
 			}
 			count++

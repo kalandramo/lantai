@@ -79,32 +79,52 @@ func New(backend Backend, scans ScanVerifier) (*Manager, error) {
 // Create reads tenant identity only from the trusted execution context. A zero
 // network policy is normalized to DenyAll before the backend sees the request.
 func (m *Manager) Create(ctx context.Context, id string, spec Spec) (Instance, error) {
-	ec, err := execctx.FromContext(ctx)
+	if id == "" {
+		return Instance{}, ErrInvalidSpec
+	}
+	spec, err := m.prepareSpec(ctx, spec)
 	if err != nil {
 		return Instance{}, err
 	}
-	if id == "" || spec.PluginDigest == "" {
-		return Instance{}, ErrInvalidSpec
+	return m.create(ctx, id, spec)
+}
+
+// prepareSpec is also used on a warm checkout: a cached sandbox must never
+// bypass the current authoritative scan check.
+func (m *Manager) prepareSpec(ctx context.Context, spec Spec) (Spec, error) {
+	if _, err := execctx.FromContext(ctx); err != nil {
+		return Spec{}, err
+	}
+	if spec.PluginDigest == "" {
+		return Spec{}, ErrInvalidSpec
 	}
 	if spec.ScanStatus != ScanPassed {
-		return Instance{}, ErrScanNotPassed
+		return Spec{}, ErrScanNotPassed
 	}
 	if err := m.scans.VerifyPassed(ctx, spec.PluginDigest); err != nil {
-		return Instance{}, fmt.Errorf("%w: %v", ErrScanNotPassed, err)
+		return Spec{}, fmt.Errorf("%w: %v", ErrScanNotPassed, err)
 	}
 	if spec.NetworkPolicy == "" {
 		spec.NetworkPolicy = DenyAll
 	}
 	if spec.NetworkPolicy != DenyAll && spec.NetworkPolicy != EgressProxyOnly {
-		return Instance{}, fmt.Errorf("%w: unknown network policy %q", ErrInvalidSpec, spec.NetworkPolicy)
+		return Spec{}, fmt.Errorf("%w: unknown network policy %q", ErrInvalidSpec, spec.NetworkPolicy)
 	}
 	if spec.NetworkPolicy == DenyAll && len(spec.AllowedHosts) != 0 {
-		return Instance{}, fmt.Errorf("%w: deny-all policy cannot include hosts", ErrInvalidSpec)
+		return Spec{}, fmt.Errorf("%w: deny-all policy cannot include hosts", ErrInvalidSpec)
 	}
 	if spec.NetworkPolicy == EgressProxyOnly && len(spec.AllowedHosts) == 0 {
-		return Instance{}, fmt.Errorf("%w: proxy policy requires an explicit host allowlist", ErrInvalidSpec)
+		return Spec{}, fmt.Errorf("%w: proxy policy requires an explicit host allowlist", ErrInvalidSpec)
 	}
 	if err := applyLimits(&spec.Limits); err != nil {
+		return Spec{}, err
+	}
+	return spec, nil
+}
+
+func (m *Manager) create(ctx context.Context, id string, spec Spec) (Instance, error) {
+	ec, err := execctx.FromContext(ctx)
+	if err != nil {
 		return Instance{}, err
 	}
 	instance := Instance{ID: id, TenantID: ec.TenantID, PluginDigest: spec.PluginDigest, NetworkPolicy: spec.NetworkPolicy}

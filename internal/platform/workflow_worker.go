@@ -112,7 +112,7 @@ func (w *workflowWorker) Start(parent context.Context) error {
 	if w.done != nil {
 		return errors.New("platform: workflow worker already started")
 	}
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	w.cancel = cancel
 	w.done = make(chan struct{})
 	w.remaining = 1

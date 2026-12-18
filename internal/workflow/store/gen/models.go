@@ -64,6 +64,18 @@ type ChInboundEvent struct {
 	EventID         pgtype.UUID        `json:"event_id"`
 }
 
+type ChTriggerOutbox struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	EventID       pgtype.UUID        `json:"event_id"`
+	Payload       []byte             `json:"payload"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
+	LeaseOwner    pgtype.Text        `json:"lease_owner"`
+	LeaseUntil    pgtype.Timestamptz `json:"lease_until"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	DeliveredAt   pgtype.Timestamptz `json:"delivered_at"`
+}
+
 type CpAgentDef struct {
 	TenantID    pgtype.UUID        `json:"tenant_id"`
 	AgentID     pgtype.UUID        `json:"agent_id"`
@@ -224,6 +236,16 @@ type WfCapabilityInvocation struct {
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
 }
 
+type WfCardActionUse struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	HumanTaskID pgtype.UUID        `json:"human_task_id"`
+	TokenHash   []byte             `json:"token_hash"`
+	EventID     pgtype.UUID        `json:"event_id"`
+	PrincipalID pgtype.UUID        `json:"principal_id"`
+	ConsumedAt  pgtype.Timestamptz `json:"consumed_at"`
+	AppliedAt   pgtype.Timestamptz `json:"applied_at"`
+}
+
 type WfHumanTask struct {
 	HumanTaskID pgtype.UUID        `json:"human_task_id"`
 	TenantID    pgtype.UUID        `json:"tenant_id"`
@@ -343,4 +365,12 @@ type WfTimer struct {
 	Kind         string             `json:"kind"`
 	FireAt       pgtype.Timestamptz `json:"fire_at"`
 	FiredAt      pgtype.Timestamptz `json:"fired_at"`
+}
+
+type WfTriggerInbox struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	EventID     pgtype.UUID        `json:"event_id"`
+	PayloadHash []byte             `json:"payload_hash"`
+	RunIds      []byte             `json:"run_ids"`
+	ReceivedAt  pgtype.Timestamptz `json:"received_at"`
 }

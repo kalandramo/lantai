@@ -2,7 +2,7 @@
   "meta": {
     "name": "lantai",
     "module": "github.com/kalandramo/lantai",
-    "desc": "Lantai workflow engine bootstrap",
+    "desc": "Lantai service bootstrap",
     "roles": [
       {
         "name": "workflow-engine",
@@ -10,8 +10,27 @@
           "grpc": true,
           "grpcAddr": ":9091"
         }
+      },
+      {
+        "name": "channel-gateway",
+        "server": {
+          "http": true,
+          "grpc": true,
+          "httpAddr": ":8082",
+          "grpcAddr": ":9092"
+        }
+      },
+      {
+        "name": "egress-proxy",
+        "server": {
+          "http": true,
+          "httpAddr": ":9083"
+        }
       }
     ]
+  },
+  "layout": {
+    "apiserverDir": "platform"
   },
   "bootstrap": {
     "app": {

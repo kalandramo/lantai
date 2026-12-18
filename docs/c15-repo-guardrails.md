@@ -52,7 +52,7 @@ lantai/
 │   │   ├── interpreter/            # 纯函数解释器 Next(state, event) → []Command
 │   │   ├── engine/                 # 任务领取、租约、调度循环（副作用层）
 │   │   ├── store/                  # pgx+sqlc 生成代码，仅本包可 import pgx（热路径，绕过 bald/store，见 ADR-12）
-│   │   └── port/                   # Workflow Port 抽象，Temporal 适配未来放这里
+│   │   └── port/                   # Workflow Port 强制边界，Temporal 为首个生产 adapter（G2 决议）
 │   ├── agent/                      # Agent Runtime（C12，待交付）
 │   │   ├── runtime/                # 上下文投影、工具三道关、预算扣减
 │   │   ├── modelrouter/            # 模型路由与计量
@@ -112,7 +112,7 @@ lantai/
 | 服务（架构文档 §5.2） | 对应 `internal/` 目录 | 对应 `cmd/` 二进制 | 对外协议 |
 |---|---|---|---|
 | api-gateway | 无独立 internal 包；仅做路由与中间件装配，业务逻辑在下游服务 | `cmd/lantai-api-gateway` | REST + Connect RPC |
-| channel-gateway | `internal/channel/gateway`、`internal/channel/feishu` | `cmd/lantai-channel-gateway` | Webhook 入站、内部 gRPC 出站 |
+| channel-gateway | `internal/channel/gateway`、`internal/channel/feishu` | `cmd/lantai-channel-gateway` | Webhook 入站；本地开发可选平台长连接；内部 gRPC 出站 |
 | control-plane | `internal/controlplane` | `cmd/lantai-control-plane` | 内部 gRPC |
 | workflow-engine | `internal/workflow/*` | `cmd/lantai-workflow-engine` | 内部 gRPC（Trigger 接收、Run 查询） |
 | agent-runtime | `internal/agent/*` | `cmd/lantai-agent-runtime` | 内部 gRPC（Capability 子类型 `agent.invoke`） |
@@ -391,7 +391,7 @@ type PluginHost interface {
 
 依据已接受的 ADR-11，仓库采用 bald 作为装配底座，边界如下：
 
-- internal/platform 是唯一允许业务代码 import bald 包的目录：当前只用 `bald/api` 的生命周期接口。经 2026-12-15 A5 P0-CR-09 决议，bald 生成器拥有的 internal/bootstrap 可按需 import 任意 bald 包，用于装配 Provider/能力；必要时可以在 bald 实现所需能力。经 P0-CR-11，bootstrap 只额外允许依赖 internal/platform 的组件装配 API。此权限仅适用于生成器拥有的 bootstrap 树，不放宽业务域、internal/execctx 或其它包的 bald 依赖边界；internal/bootstrap 仍只能由生成器维护。
+- internal/platform 是唯一允许业务代码 import bald 包的目录：当前只用 `bald/api` 的生命周期接口。经 2026-12-15 A5 P0-CR-09 决议，bald 生成器拥有的 internal/bootstrap 可按需 import 任意 bald 包，用于装配 Provider/能力；必要时可以在 bald 实现所需能力。经 P0-CR-11，bootstrap 允许依赖 internal/platform 的组件装配 API；P0-CR-27 另允许依赖零业务域依赖的 `internal/platform/triggerv1`，用于注册内部 Trigger RPC。此权限仅适用于生成器拥有的 bootstrap 树，不放宽业务域、internal/execctx 或其它包的 bald 依赖边界；internal/bootstrap 仍只能由生成器维护。
 - `internal/execctx` 是第二个允许 import bald 的包，且只允许 import `github.com/kalandramo/bald/contextx`。理由见 ADR-12 v2：两条数据访问路径共用同一租户闸门，必须由 execctx 在注入时把身份同步写入 bald contextx 的标准键（`WithTenantID`/`WithUserID`/`WithTraceID`）。任何其它 bald 包，execctx 一律禁止 import，违反视为 F12 升级版，CI dep-check 阻断。
 - 注意 bald `contextx` 没有 workspace 键，故 `ExecContext.WorkspaceID` 只存在于 lantai 自身，不镜像给 bald；bald `store` 的隔离只按 tenant 切，与 C4 一致。
 - 业务域通过实现 bald 的 `contract.AppProvider` 暴露自己的段（Segments）与构建逻辑（Build），由 `internal/platform` 统一注册进 `appspec.json` 声明的 Component 树。

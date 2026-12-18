@@ -81,13 +81,13 @@ build:
 
 .PHONY: deno-cache test-deno
 deno-cache:
-	NPM_CONFIG_REGISTRY=https://registry.npmjs.org deno cache --config sdk/typescript/deno.json sdk/typescript/host/main.ts sdk/typescript/host/worker.ts sdk/typescript/examples/uppercase.ts sdk/typescript/test/fixtures/probe.ts sdk/typescript/channel/feishu/webhook.ts sdk/typescript/channel/feishu/webhook_test.ts
+	NPM_CONFIG_REGISTRY=https://registry.npmjs.org deno cache --config sdk/typescript/deno.json sdk/typescript/host/main.ts sdk/typescript/host/worker.ts sdk/typescript/examples/uppercase.ts sdk/typescript/test/fixtures/probe.ts sdk/typescript/channel/feishu/main.ts sdk/typescript/channel/feishu/ingress.ts sdk/typescript/channel/feishu/ingress_probe.ts sdk/typescript/channel/feishu/webhook.ts sdk/typescript/channel/feishu/webhook_host.ts sdk/typescript/channel/feishu/resource_server.ts sdk/typescript/channel/feishu/long_connection.ts sdk/typescript/channel/feishu/ingress_test.ts sdk/typescript/channel/feishu/webhook_test.ts sdk/typescript/channel/feishu/webhook_host_test.ts
 
 test-deno: deno-cache
-	deno check --config sdk/typescript/deno.json sdk/typescript/host/main.ts sdk/typescript/host/worker.ts sdk/typescript/examples/uppercase.ts sdk/typescript/test/fixtures/probe.ts sdk/typescript/channel/feishu/webhook.ts sdk/typescript/channel/feishu/webhook_test.ts
+	deno check --config sdk/typescript/deno.json sdk/typescript/host/main.ts sdk/typescript/host/worker.ts sdk/typescript/examples/uppercase.ts sdk/typescript/test/fixtures/probe.ts sdk/typescript/channel/feishu/main.ts sdk/typescript/channel/feishu/ingress.ts sdk/typescript/channel/feishu/ingress_probe.ts sdk/typescript/channel/feishu/webhook.ts sdk/typescript/channel/feishu/webhook_host.ts sdk/typescript/channel/feishu/resource_server.ts sdk/typescript/channel/feishu/long_connection.ts sdk/typescript/channel/feishu/ingress_test.ts sdk/typescript/channel/feishu/webhook_test.ts sdk/typescript/channel/feishu/webhook_host_test.ts
 	deno lint --config sdk/typescript/deno.json sdk/typescript
-	deno test --config sdk/typescript/deno.json sdk/typescript/channel/feishu/webhook_test.ts
-	$(GO) test -tags=deno_integration ./internal/plugin/host -race -count=1 -timeout=60s
+	cd sdk/typescript && deno test --allow-env=GRPC_NODE_VERBOSITY,GRPC_VERBOSITY,GRPC_NODE_TRACE,GRPC_TRACE,GRPC_SSL_CIPHER_SUITES,GRPC_DEFAULT_SSL_ROOTS_FILE_PATH,GRPC_EXPERIMENTAL_ENABLE_OUTLIER_DETECTION,GRPC_NODE_USE_ALTERNATIVE_RESOLVER,grpc_proxy,https_proxy,http_proxy,no_grpc_proxy,no_proxy --config deno.json channel/feishu/ingress_test.ts channel/feishu/webhook_test.ts channel/feishu/webhook_host_test.ts
+	$(GO) test -tags=deno_integration ./internal/plugin/host ./internal/platform -race -count=1 -timeout=60s
 
 bald-gen-check:
 	$(BALD) gen verify --spec appspec.json --out .

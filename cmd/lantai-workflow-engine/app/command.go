@@ -16,7 +16,7 @@ import (
 // appcli.WithSubcommands(...) 挂入（与默认 serve 并存）；版本注入走
 // -ldflags -X github.com/kalandramo/bald/appcli.Version=<v>。
 func Execute() error {
-	return appcli.Main("lantai-workflow-engine", "Lantai workflow engine bootstrap", func(*cobra.Command, []string) error {
+	return appcli.Main("lantai-workflow-engine", "Lantai service bootstrap", func(*cobra.Command, []string) error {
 		// 唯一装配入口：Options() 是 AppSpec 的装配投影（assemble.gen.go）。
 		// 失败在 MustRun 内记日志并以非零码退出。
 		// 多角色：本 cmd 只装配 workflow-engine 这一个角色的面与域清单。

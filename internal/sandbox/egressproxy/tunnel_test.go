@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -179,4 +180,85 @@ func testCertificates(t *testing.T) (*x509.CertPool, *tls.Certificate) {
 	roots := x509.NewCertPool()
 	roots.AddCert(ca)
 	return roots, certificate
+}
+
+type trackingDialer struct{ calls atomic.Int32 }
+
+func (d *trackingDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	d.calls.Add(1)
+	return nil, io.ErrClosedPipe
+}
+
+func TestProxyRejectsBlockedDNSBeforeCertificateOrDial(t *testing.T) {
+	tests := []struct {
+		name string
+		ip   string
+	}{
+		{name: "private IPv4", ip: "10.0.0.8"},
+		{name: "loopback IPv4", ip: "127.0.0.1"},
+		{name: "link-local metadata", ip: "169.254.169.254"},
+		{name: "shared IPv4", ip: "100.64.0.1"},
+		{name: "documentation IPv4", ip: "192.0.2.1"},
+		{name: "benchmark IPv4", ip: "198.18.0.1"},
+		{name: "private IPv6", ip: "fd00::1"},
+		{name: "mapped metadata IPv4", ip: "::ffff:169.254.169.254"},
+		{name: "NAT64 embedded metadata IPv4", ip: "64:ff9b::a9fe:a9fe"},
+		{name: "documentation IPv6", ip: "2001:db8::1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var certificateCalls atomic.Int32
+			dialer := &trackingDialer{}
+			audits := make(chan AuditEvent, 2)
+			proxy, err := New(Config{
+				Authorize: func(context.Context, string) (context.Context, Policy, error) {
+					return baseContext(), Policy{Hosts: []string{"api.example.com"}, Ports: []uint16{443}}, nil
+				},
+				Certificate: func(context.Context, string) (*tls.Certificate, error) {
+					certificateCalls.Add(1)
+					return nil, nil
+				},
+				Audit: func(_ context.Context, event AuditEvent) error {
+					audits <- event
+					return nil
+				},
+				OnFailure: func(error) {},
+				Resolver:  staticResolver{{IP: net.ParseIP(test.ip)}},
+				Dialer:    dialer,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(proxy.Handler())
+			defer server.Close()
+			proxyURL, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport := &http.Transport{Proxy: http.ProxyURL(proxyURL), ProxyConnectHeader: http.Header{"Proxy-Authorization": []string{"Bearer token"}}}
+			defer transport.CloseIdleConnections()
+			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+			response, requestErr := client.Get("https://api.example.com/")
+			if response != nil {
+				_ = response.Body.Close()
+			}
+			if requestErr == nil {
+				t.Fatal("request through proxy succeeded for blocked DNS result")
+			}
+			if got := certificateCalls.Load(); got != 0 {
+				t.Fatalf("certificate calls = %d, want 0 before destination authorization", got)
+			}
+			if got := dialer.calls.Load(); got != 0 {
+				t.Fatalf("upstream dial calls = %d, want 0 for blocked DNS result", got)
+			}
+			select {
+			case event := <-audits:
+				if event.Outcome != "denied" || event.StatusCode != http.StatusForbidden {
+					t.Fatalf("denial audit = %+v", event)
+				}
+			default:
+				t.Fatal("blocked destination was not audited")
+			}
+		})
+	}
 }

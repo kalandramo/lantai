@@ -55,11 +55,14 @@ domains:
   platform:
     # platform 是装配粘合层，唯一允许依赖所有业务域的包
     allow: ["*"]
+  platform/triggerv1:
+    # 平台内 RPC 协议包保持零业务域依赖；领域载荷通过 JSON bytes 由 platform 转换。
+    allow: []
   apiserver:
     allow: []
   bootstrap:
-    # bald 生成目录：允许 platform 组件装配 API 与 external_constraints 指定的 bald 包。
-    allow: ["platform"]
+    # bald 生成目录：允许 platform 组件装配 API、平台内 RPC 契约与指定 bald 包。
+    allow: ["platform", "platform/triggerv1"]
 
 # execctx 永远隐式放行，不在此列；它是全仓基石。
 implicit_allow: ["execctx"]

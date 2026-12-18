@@ -260,7 +260,8 @@ func limitsToOCI(l manager.Limits) ociResources {
 	if pids < 1 {
 		pids = 32
 	}
-	return ociResources{Memory: ociMemory{Limit: memory}, CPU: ociCPU{Quota: quota, Period: 100000}, Pids: ociPids{Limit: pids}}
+	// CPUQuotaMicros is expressed per second (0.5 core = 500,000µs/s).
+	return ociResources{Memory: ociMemory{Limit: memory}, CPU: ociCPU{Quota: quota, Period: 1_000_000}, Pids: ociPids{Limit: pids}}
 }
 
 var _ manager.Backend = (*Backend)(nil)

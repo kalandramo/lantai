@@ -72,8 +72,51 @@ function launch(
     finish({ kind: "error", code: "code_failed" });
   };
   active.add(job);
-  worker.postMessage({ entry: pathToFileURL(entry).href, input, context });
+  worker.postMessage({
+    kind: "invoke",
+    entry: pathToFileURL(entry).href,
+    input,
+    context,
+  });
   return job;
+}
+
+async function warmModule(entry: string): Promise<void> {
+  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
+    type: "module",
+    deno: {
+      permissions: {
+        read: [sdkRoot, entry],
+        write: false,
+        net: false,
+        env: false,
+        run: false,
+        ffi: false,
+        sys: false,
+        import: false,
+      },
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    worker.onerror = (event) => {
+      event.preventDefault();
+      reject(new Error("worker module preload failed"));
+    };
+    worker.onmessage = (event: MessageEvent<unknown>) => {
+      if (
+        typeof event.data === "object" && event.data !== null &&
+        "kind" in event.data && event.data.kind === "preloaded"
+      ) {
+        resolve();
+        return;
+      }
+      reject(new Error("worker module preload returned an invalid result"));
+    };
+    worker.postMessage({
+      kind: "preload",
+      entry: pathToFileURL(entry).href,
+    });
+  }).finally(() => worker.terminate());
 }
 
 function failure(
@@ -198,6 +241,7 @@ const handlers: PluginServiceHandlers = {
   },
 };
 const server = pluginServer(handlers);
+await warmModule(entry);
 await bindPlugin(server, socket);
 let stopping = false;
 function stop(): void {

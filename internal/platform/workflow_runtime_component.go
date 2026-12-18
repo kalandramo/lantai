@@ -34,6 +34,7 @@ type WorkflowRuntimeConfig struct {
 	OutboxBatch      int32
 	OnCycleFailure   func(error)
 	OnTaskScheduled  func(context.Context, time.Duration)
+	TriggerService   *DeferredChannelTriggerService
 }
 
 // NewWorkflowRuntimeComponent creates the bald lifecycle owner for PostgreSQL,
@@ -141,6 +142,21 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 		pool.Close()
 		return fmt.Errorf("platform: start workflow worker: %w", err)
 	}
+	if c.cfg.TriggerService != nil {
+		key := []byte(strings.TrimSpace(os.Getenv("LANTAI_INTERNAL_RPC_HMAC_KEY")))
+		auth, err := NewInternalRPCAuth(key)
+		if err == nil {
+			if c.cfg.TriggerService != nil {
+				err = c.cfg.TriggerService.Set(pool, auth)
+			}
+		}
+		if err != nil {
+			_ = worker.Dispose(ctx)
+			nc.Close()
+			pool.Close()
+			return fmt.Errorf("platform: initialize internal Trigger RPC: %w", err)
+		}
+	}
 	c.pool, c.nats, c.worker, c.started = pool, nc, worker, true
 	return nil
 }
@@ -153,6 +169,9 @@ func (c *workflowRuntimeComponent) Dispose(ctx context.Context) error {
 	var workerErr error
 	if worker != nil {
 		workerErr = worker.Dispose(ctx)
+	}
+	if c.cfg.TriggerService != nil {
+		_ = c.cfg.TriggerService.Set(nil, nil)
 	}
 	if nc != nil {
 		nc.Close()

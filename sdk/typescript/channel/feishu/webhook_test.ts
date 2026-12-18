@@ -1,6 +1,168 @@
-import { normalizeFeishuMessage, parseFeishuWebhook } from "./webhook.ts";
+import {
+  decideFeishuMessageTrigger,
+  normalizeFeishuCardAction,
+  normalizeFeishuMessage,
+  parseFeishuWebhook,
+} from "./webhook.ts";
+import {
+  deliverFeishuLongConnectionEvent,
+  normalizeFeishuLongConnectionEvent,
+  normalizeFeishuLongConnectionMessage,
+  startFeishuLongConnection,
+} from "./long_connection.ts";
 const token = "verification-token";
 const encryptKey = "0123456789abcdef0123456789abcdef";
+
+Deno.test("long connection fails closed when credentials are missing", async () => {
+  const controller = new AbortController();
+  try {
+    await startFeishuLongConnection({
+      appId: "",
+      appSecret: "secret",
+      botOpenId: "bot-1",
+      keywords: [],
+      signal: controller.signal,
+      onEvent: async () => {},
+      onError: () => {},
+    });
+    throw new Error("expected startup to reject");
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !error.message.includes("requires app credentials")
+    ) {
+      throw error;
+    }
+  }
+});
+
+Deno.test("long connection rejects startup after cancellation", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  try {
+    await startFeishuLongConnection({
+      appId: "cli_0123456789abcdef",
+      appSecret: "secret",
+      botOpenId: "bot-1",
+      keywords: [],
+      signal: controller.signal,
+      onEvent: async () => {},
+      onError: () => {},
+    });
+    throw new Error("expected startup to reject");
+  } catch (error) {
+    if (!(error instanceof DOMException) || error.name !== "AbortError") {
+      throw error;
+    }
+  }
+});
+
+Deno.test("long connection messages share the Feishu normalization and trigger rules", () => {
+  const result = normalizeFeishuLongConnectionMessage({
+    event: {
+      event_id: "evt-1",
+      tenant_key: "tenant-key-1",
+      app_id: "cli_0123456789abcdef",
+      sender: { sender_id: { open_id: "user-1" } },
+      message: {
+        message_id: "message-1",
+        chat_id: "chat-1",
+        chat_type: "group",
+        message_type: "text",
+        content: JSON.stringify({ text: "please review this" }),
+        create_time: "1760000000",
+        mentions: [],
+      },
+    },
+    botOpenId: "bot-1",
+    keywords: ["review"],
+  });
+  assertEquals(result.kind, "trigger");
+  if (result.kind === "trigger") {
+    assertEquals(result.externalEventId, "evt-1");
+    assertEquals(result.tenantKey, "tenant-key-1");
+    assertEquals(result.appId, "cli_0123456789abcdef");
+    assertEquals(result.message.messageId, "message-1");
+    assertEquals(result.message.occurredAtUnixMs, 1760000000000);
+  }
+});
+
+Deno.test("long connection rejects malformed event metadata", () => {
+  assertEquals(
+    normalizeFeishuLongConnectionMessage({
+      event: { message: {} },
+      botOpenId: "bot-1",
+      keywords: [],
+    }),
+    { kind: "reject", code: "invalid_envelope" },
+  );
+});
+
+Deno.test("card actions normalize signed card fields for webhook and long connection", () => {
+  const event = {
+    context: { open_message_id: "om_card", open_chat_id: "oc_chat" },
+    operator: { open_id: "ou_user" },
+    action: {
+      tag: "button",
+      name: "approve",
+      value: {
+        lantai_action_token: "v1.payload.signature",
+        lantai_run_id: "123e4567-e89b-12d3-a456-426614174000",
+        lantai_signal_name: "human_task.completed",
+        lantai_signal_dedup_key: "123e4567-e89b-12d3-a456-426614174001",
+      },
+    },
+  };
+  const normalized = normalizeFeishuCardAction({
+    event,
+    createTime: "1760000000",
+  });
+  assertEquals(normalized, {
+    kind: "card_action",
+    senderOpenId: "ou_user",
+    messageId: "om_card",
+    conversationId: "oc_chat",
+    occurredAtUnixMs: 1760000000000,
+    actionKey: "approve",
+    valueJson: "{}",
+    signalName: "human_task.completed",
+    signalDedupKey: "123e4567-e89b-12d3-a456-426614174001",
+    runId: "123e4567-e89b-12d3-a456-426614174000",
+    actionToken: "v1.payload.signature",
+  });
+  const long = normalizeFeishuLongConnectionEvent({
+    event: {
+      ...event,
+      event_id: "evt-card",
+      tenant_key: "tenant-key-1",
+      create_time: "1760000000",
+    },
+    botOpenId: "bot-1",
+    keywords: [],
+  });
+  assertEquals(long.kind, "trigger");
+  if (long.kind === "trigger" && "event" in long) {
+    assertEquals(long.event.kind, "card_action");
+  }
+});
+
+Deno.test("long connection propagates persistence errors for platform retry", async () => {
+  const failure = new Error("gateway unavailable");
+  let reported: Error | undefined;
+  try {
+    await deliverFeishuLongConnectionEvent({
+      event: { kind: "reject", code: "invalid_envelope" },
+      onEvent: () => Promise.reject(failure),
+      onError: (error) => {
+        reported = error;
+      },
+    });
+    throw new Error("expected delivery to fail");
+  } catch (error) {
+    assertEquals(error, failure);
+  }
+  assertEquals(reported, failure);
+});
 
 Deno.test("plaintext challenge returns directly", async () => {
   const result = await parseFeishuWebhook({
@@ -74,6 +236,7 @@ Deno.test("signed encrypted event verifies and returns event envelope", async ()
     eventId: "event-1",
     eventType: "im.message.receive_v1",
     tenantKey: "tenant-key",
+    appId: "cli_test",
     createTime: "1710000000",
     event,
   });
@@ -226,6 +389,51 @@ Deno.test("message normalization rejects malformed bodies and timestamps", () =>
       botOpenId: "",
     }),
     { kind: "reject", code: "unsupported_message_type" },
+  );
+});
+
+Deno.test("group messages trigger only for bot mentions or configured keywords", () => {
+  const normalized = normalizeFeishuMessage({
+    event: {
+      sender: { sender_id: { open_id: "ou_sender" } },
+      message: {
+        message_id: "om_group",
+        chat_id: "oc_group",
+        chat_type: "group",
+        message_type: "text",
+        content: JSON.stringify({ text: "Please review this contract" }),
+      },
+    },
+    createTime: "1710000000",
+    botOpenId: "ou_bot",
+  });
+  assertEquals(normalized.kind, "message");
+  if (normalized.kind !== "message") return;
+
+  assertEquals(
+    decideFeishuMessageTrigger({ message: normalized, keywords: [] }),
+    { kind: "ignore", reason: "group_not_addressed" },
+  );
+  assertEquals(
+    decideFeishuMessageTrigger({
+      message: { ...normalized, mentionsBot: true },
+      keywords: [],
+    }).kind,
+    "trigger",
+  );
+  assertEquals(
+    decideFeishuMessageTrigger({
+      message: normalized,
+      keywords: ["  CONTRACT  "],
+    }).kind,
+    "trigger",
+  );
+  assertEquals(
+    decideFeishuMessageTrigger({
+      message: { ...normalized, conversationKind: "direct" },
+      keywords: [],
+    }).kind,
+    "trigger",
   );
 });
 

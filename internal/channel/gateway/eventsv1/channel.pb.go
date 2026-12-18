@@ -387,6 +387,7 @@ type CardAction struct {
 	SignalName     string                 `protobuf:"bytes,4,opt,name=signal_name,json=signalName,proto3" json:"signal_name,omitempty"`
 	SignalDedupKey string                 `protobuf:"bytes,5,opt,name=signal_dedup_key,json=signalDedupKey,proto3" json:"signal_dedup_key,omitempty"`
 	RunId          string                 `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	ActionToken    []byte                 `protobuf:"bytes,7,opt,name=action_token,json=actionToken,proto3" json:"action_token,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -463,6 +464,13 @@ func (x *CardAction) GetRunId() string {
 	return ""
 }
 
+func (x *CardAction) GetActionToken() []byte {
+	if x != nil {
+		return x.ActionToken
+	}
+	return nil
+}
+
 var File_events_v1_channel_proto protoreflect.FileDescriptor
 
 const file_events_v1_channel_proto_rawDesc = "" +
@@ -499,7 +507,7 @@ const file_events_v1_channel_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x03 \x01(\x03R\tsizeBytes\x12\x12\n" +
-	"\x04mime\x18\x04 \x01(\tR\x04mime\"\xcb\x01\n" +
+	"\x04mime\x18\x04 \x01(\tR\x04mime\"\xee\x01\n" +
 	"\n" +
 	"CardAction\x12\x1d\n" +
 	"\n" +
@@ -511,7 +519,8 @@ const file_events_v1_channel_proto_rawDesc = "" +
 	"\vsignal_name\x18\x04 \x01(\tR\n" +
 	"signalName\x12(\n" +
 	"\x10signal_dedup_key\x18\x05 \x01(\tR\x0esignalDedupKey\x12\x15\n" +
-	"\x06run_id\x18\x06 \x01(\tR\x05runIdB@Z>github.com/kalandramo/lantai/internal/channel/gateway/eventsv1b\x06proto3"
+	"\x06run_id\x18\x06 \x01(\tR\x05runId\x12!\n" +
+	"\faction_token\x18\a \x01(\fR\vactionTokenB@Z>github.com/kalandramo/lantai/internal/channel/gateway/eventsv1b\x06proto3"
 
 var (
 	file_events_v1_channel_proto_rawDescOnce sync.Once

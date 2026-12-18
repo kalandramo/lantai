@@ -26,6 +26,7 @@ type Runtime struct {
 func NewRuntime() (*Runtime, error) {
 	env, err := celgo.NewEnv(
 		celgo.Variable("inputs", celgo.MapType(celgo.StringType, celgo.DynType)),
+		celgo.Variable("trigger", celgo.MapType(celgo.StringType, celgo.DynType)),
 		celgo.Variable("nodes", celgo.MapType(celgo.StringType, celgo.DynType)),
 		celgo.Variable("run", celgo.MapType(celgo.StringType, celgo.DynType)),
 		celgo.Variable("item", celgo.DynType),

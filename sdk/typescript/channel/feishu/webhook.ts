@@ -34,6 +34,29 @@ const MessageEventSchema = z.object({
     })).optional(),
   }),
 });
+const CardActionValueSchema = z.strictObject({
+  lantai_action_token: z.string().min(1),
+  lantai_run_id: z.string().uuid(),
+  lantai_signal_name: z.literal("human_task.completed"),
+  lantai_signal_dedup_key: z.string().uuid(),
+});
+const CardActionEventSchema = z.object({
+  context: z.object({
+    open_message_id: z.string().min(1).optional(),
+    open_chat_id: z.string().min(1).optional(),
+  }).optional(),
+  open_message_id: z.string().min(1).optional(),
+  open_chat_id: z.string().min(1).optional(),
+  action_time: z.union([z.string().min(1), z.number().finite()]).optional(),
+  token: z.string().min(1).optional(),
+  operator: z.object({ open_id: z.string().min(1) }),
+  action: z.object({
+    value: z.unknown(),
+    tag: z.string().min(1),
+    name: z.string().min(1).optional(),
+    option: z.string().optional(),
+  }),
+});
 
 export type FeishuWebhookResult =
   | { kind: "challenge"; challenge: string }
@@ -42,6 +65,7 @@ export type FeishuWebhookResult =
     eventId: string;
     eventType: string;
     tenantKey: string;
+    appId?: string;
     createTime: string;
     event: Record<string, unknown>;
   }
@@ -66,12 +90,49 @@ export type NormalizedFeishuMessage = {
   mentionsBot: boolean;
   fileKey: string | null;
 };
+export type NormalizedFeishuCardAction = {
+  kind: "card_action";
+  senderOpenId: string;
+  messageId: string;
+  conversationId: string;
+  occurredAtUnixMs: number;
+  actionKey: string;
+  valueJson: "{}";
+  signalName: "human_task.completed";
+  signalDedupKey: string;
+  runId: string;
+  actionToken: string;
+};
 export type MessageNormalization =
   | NormalizedFeishuMessage
   | {
     kind: "reject";
     code: "invalid_message" | "unsupported_message_type" | "invalid_timestamp";
   };
+export type CardActionNormalization =
+  | NormalizedFeishuCardAction
+  | { kind: "reject"; code: "invalid_card_action" | "invalid_timestamp" };
+export type FeishuTriggerDecision =
+  | { kind: "trigger"; message: NormalizedFeishuMessage }
+  | { kind: "ignore"; reason: "group_not_addressed" };
+
+export function decideFeishuMessageTrigger(input: {
+  message: NormalizedFeishuMessage;
+  keywords: readonly string[];
+}): FeishuTriggerDecision {
+  const { message } = input;
+  if (message.conversationKind === "direct" || message.mentionsBot) {
+    return { kind: "trigger", message };
+  }
+  const text = message.text.toLowerCase();
+  const keywordMatched = input.keywords.some((keyword) => {
+    const normalized = keyword.trim().toLowerCase();
+    return normalized !== "" && text.includes(normalized);
+  });
+  return keywordMatched
+    ? { kind: "trigger", message }
+    : { kind: "ignore", reason: "group_not_addressed" };
+}
 
 export function normalizeFeishuMessage(input: {
   event: unknown;
@@ -83,7 +144,10 @@ export function normalizeFeishuMessage(input: {
     return { kind: "reject", code: "invalid_message" };
   }
   const occurredAtSeconds = Number(input.createTime);
-  if (!Number.isSafeInteger(occurredAtSeconds) || occurredAtSeconds < 0) {
+  if (
+    !Number.isSafeInteger(occurredAtSeconds) || occurredAtSeconds < 0 ||
+    occurredAtSeconds > Number.MAX_SAFE_INTEGER / 1000
+  ) {
     return { kind: "reject", code: "invalid_timestamp" };
   }
   const { message } = parsed.data;
@@ -131,6 +195,47 @@ export function normalizeFeishuMessage(input: {
         mention.id?.open_id === input.botOpenId
       ),
     fileKey,
+  };
+}
+
+export function normalizeFeishuCardAction(input: {
+  event: unknown;
+  createTime: string;
+}): CardActionNormalization {
+  const parsed = CardActionEventSchema.safeParse(input.event);
+  if (!parsed.success) return { kind: "reject", code: "invalid_card_action" };
+  const occurredAtSeconds = Number(
+    input.createTime || parsed.data.action_time || "",
+  );
+  if (
+    !Number.isSafeInteger(occurredAtSeconds) || occurredAtSeconds < 0 ||
+    occurredAtSeconds > Number.MAX_SAFE_INTEGER / 1000
+  ) {
+    return { kind: "reject", code: "invalid_timestamp" };
+  }
+  const value = CardActionValueSchema.safeParse(parsed.data.action.value);
+  const messageId = parsed.data.context?.open_message_id ??
+    parsed.data.open_message_id;
+  const chatId = parsed.data.context?.open_chat_id ?? parsed.data.open_chat_id;
+  if (!value.success || messageId === undefined || chatId === undefined) {
+    return { kind: "reject", code: "invalid_card_action" };
+  }
+  const actionKey = parsed.data.action.name;
+  if (actionKey === undefined || parsed.data.action.tag !== "button") {
+    return { kind: "reject", code: "invalid_card_action" };
+  }
+  return {
+    kind: "card_action",
+    senderOpenId: parsed.data.operator.open_id,
+    messageId,
+    conversationId: chatId,
+    occurredAtUnixMs: occurredAtSeconds * 1000,
+    actionKey,
+    valueJson: "{}",
+    signalName: value.data.lantai_signal_name,
+    signalDedupKey: value.data.lantai_signal_dedup_key,
+    runId: value.data.lantai_run_id,
+    actionToken: value.data.lantai_action_token,
   };
 }
 
@@ -213,6 +318,9 @@ export async function parseFeishuWebhook(
     eventId: event.data.header.event_id,
     eventType: event.data.header.event_type,
     tenantKey: event.data.header.tenant_key,
+    ...(event.data.header.app_id === undefined
+      ? {}
+      : { appId: event.data.header.app_id }),
     createTime: event.data.header.create_time ?? "",
     event: event.data.event,
   };

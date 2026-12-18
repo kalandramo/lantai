@@ -223,6 +223,39 @@ func (q *Queries) FinishNodeExecution(ctx context.Context, arg FinishNodeExecuti
 	return err
 }
 
+const hasTimelyHumanTaskAction = `-- name: HasTimelyHumanTaskAction :one
+SELECT EXISTS (
+  SELECT 1
+    FROM wf.signals AS s
+   WHERE s.tenant_id = $1
+     AND s.run_id = $2
+     AND s.name = 'human_task.completed'
+     AND s.consumed_at IS NULL
+     AND s.received_at <= $3
+     AND s.payload->>'kind' = 'human_task_action'
+     AND s.payload->>'human_task_id' = $4::text
+)
+`
+
+type HasTimelyHumanTaskActionParams struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	RunID       pgtype.UUID        `json:"run_id"`
+	FireAt      pgtype.Timestamptz `json:"fire_at"`
+	HumanTaskID string             `json:"human_task_id"`
+}
+
+func (q *Queries) HasTimelyHumanTaskAction(ctx context.Context, arg HasTimelyHumanTaskActionParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasTimelyHumanTaskAction,
+		arg.TenantID,
+		arg.RunID,
+		arg.FireAt,
+		arg.HumanTaskID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertRun = `-- name: InsertRun :exec
 INSERT INTO wf.runs (
   tenant_id, run_id, workspace_id, flow_id, flow_version, policy_ver,
@@ -513,7 +546,12 @@ SELECT s.signal_id, s.run_id, s.name, s.dedup_key, s.payload, s.received_at
    AND r.tenant_id = $1
    AND r.state = 'Waiting'
    AND s.consumed_at IS NULL
-   AND r.context->>'pending_signal' = s.name
+   AND (
+     r.context->>'pending_signal' = s.name
+     OR (s.name = 'human_task.completed'
+         AND s.payload->>'kind' = 'human_task_action'
+         AND r.context->>'pending_human_task_id' = s.payload->>'human_task_key')
+   )
  ORDER BY s.received_at, s.signal_id
  LIMIT $2
  FOR UPDATE OF s SKIP LOCKED
@@ -593,6 +631,28 @@ func (q *Queries) LockRunForTransition(ctx context.Context, arg LockRunForTransi
 		&i.State,
 	)
 	return i, err
+}
+
+const markCardActionApplied = `-- name: MarkCardActionApplied :execrows
+UPDATE wf.card_action_uses
+   SET applied_at = $1
+ WHERE tenant_id = $2
+   AND human_task_id = $3
+   AND applied_at IS NULL
+`
+
+type MarkCardActionAppliedParams struct {
+	AppliedAt   pgtype.Timestamptz `json:"applied_at"`
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	HumanTaskID pgtype.UUID        `json:"human_task_id"`
+}
+
+func (q *Queries) MarkCardActionApplied(ctx context.Context, arg MarkCardActionAppliedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markCardActionApplied, arg.AppliedAt, arg.TenantID, arg.HumanTaskID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markOutboxPublished = `-- name: MarkOutboxPublished :execrows
@@ -782,6 +842,27 @@ func (q *Queries) StartNodeExecution(ctx context.Context, arg StartNodeExecution
 		arg.StartedAt,
 	)
 	return err
+}
+
+const unmarkTimerFired = `-- name: UnmarkTimerFired :execrows
+UPDATE wf.timers
+   SET fired_at = NULL
+ WHERE tenant_id = $1
+   AND timer_id = $2
+   AND fired_at IS NOT NULL
+`
+
+type UnmarkTimerFiredParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	TimerID  pgtype.UUID `json:"timer_id"`
+}
+
+func (q *Queries) UnmarkTimerFired(ctx context.Context, arg UnmarkTimerFiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unmarkTimerFired, arg.TenantID, arg.TimerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateRunSnapshot = `-- name: UpdateRunSnapshot :execrows

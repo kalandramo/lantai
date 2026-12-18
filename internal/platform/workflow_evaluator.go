@@ -28,6 +28,16 @@ func (e workflowEvaluator) EvalBool(expr string, scope interpreter.Scope) (bool,
 	if err != nil {
 		return false, fmt.Errorf("decode CEL inputs: %w", err)
 	}
+	trigger := map[string]any{}
+	if envelope, ok := inputs.(map[string]any); ok {
+		if rawTrigger, exists := envelope["$lantai_trigger"]; exists {
+			trigger, ok = rawTrigger.(map[string]any)
+			if !ok {
+				return false, fmt.Errorf("decode CEL trigger: expected object, got %T", rawTrigger)
+			}
+			inputs = envelope["inputs"]
+		}
+	}
 	nodes := make(map[string]any, len(scope.Nodes))
 	for name, raw := range scope.Nodes {
 		value, err := decodeExpressionValue(raw)
@@ -37,8 +47,9 @@ func (e workflowEvaluator) EvalBool(expr string, scope interpreter.Scope) (bool,
 		nodes[name] = value
 	}
 	activation := map[string]any{
-		"inputs": inputs,
-		"nodes":  nodes,
+		"inputs":  inputs,
+		"trigger": trigger,
+		"nodes":   nodes,
 		"run": map[string]any{
 			"id": scope.Run.ID, "flow_name": scope.Run.FlowName,
 			"flow_version": scope.Run.FlowVersion, "tenant_id": scope.Run.TenantID,

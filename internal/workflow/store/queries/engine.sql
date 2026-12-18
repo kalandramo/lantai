@@ -115,6 +115,26 @@ UPDATE wf.timers
    AND timer_id = @timer_id
    AND fired_at IS NULL;
 
+-- name: UnmarkTimerFired :execrows
+UPDATE wf.timers
+   SET fired_at = NULL
+ WHERE tenant_id = @tenant_id
+   AND timer_id = @timer_id
+   AND fired_at IS NOT NULL;
+
+-- name: HasTimelyHumanTaskAction :one
+SELECT EXISTS (
+  SELECT 1
+    FROM wf.signals AS s
+   WHERE s.tenant_id = @tenant_id
+     AND s.run_id = @run_id
+     AND s.name = 'human_task.completed'
+     AND s.consumed_at IS NULL
+     AND s.received_at <= @fire_at
+     AND s.payload->>'kind' = 'human_task_action'
+     AND s.payload->>'human_task_id' = @human_task_id::text
+);
+
 -- name: PublishOutbox :exec
 INSERT INTO wf.outbox (
   outbox_id, tenant_id, topic, payload, created_at
@@ -180,10 +200,22 @@ SELECT s.signal_id, s.run_id, s.name, s.dedup_key, s.payload, s.received_at
    AND r.tenant_id = @tenant_id
    AND r.state = 'Waiting'
    AND s.consumed_at IS NULL
-   AND r.context->>'pending_signal' = s.name
+   AND (
+     r.context->>'pending_signal' = s.name
+     OR (s.name = 'human_task.completed'
+         AND s.payload->>'kind' = 'human_task_action'
+         AND r.context->>'pending_human_task_id' = s.payload->>'human_task_key')
+   )
  ORDER BY s.received_at, s.signal_id
  LIMIT @batch
  FOR UPDATE OF s SKIP LOCKED;
+
+-- name: MarkCardActionApplied :execrows
+UPDATE wf.card_action_uses
+   SET applied_at = @applied_at
+ WHERE tenant_id = @tenant_id
+   AND human_task_id = @human_task_id
+   AND applied_at IS NULL;
 
 -- name: RecordCapabilityInvocation :exec
 INSERT INTO wf.capability_invocations (
