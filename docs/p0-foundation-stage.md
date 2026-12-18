@@ -8,17 +8,21 @@
 |---|---|---|
 | P0.0–P0.4 | bald 服务装配、DSL/解释器、PG16 事务和租约、timer/signal/outbox、任务执行器进程崩溃接管 | P0.3 的 3000 tasks/s 尚未达到；完整 bald worker 服务进程故障验收仍缺 |
 | P0.5 | 100k Run 完整 worker 负载：90k 等待、10k 双能力节点；20k 次调用无重复、10k durable 消息；全部执行 Run 的哈希链与完整快照回放一致 | 受控 100 Run/s 的 P95=64.778ms；最新突发 1169.1 tasks/s、P95=3.957s 未达标（预留批次 256）；受控 100 Run/s 下 P95=81.651ms 不代表容量通过；更大 reservation 收益有限，已按 A1 G2 后备路线裁决 Temporal |
-| P0.6 | Manager 默认 DenyAll、可信扫描检查、OCI/gVisor 后端与真实 runsc OCI lifecycle；cgroup memory/CPU 实际效果；单次使用预热池、双层容量上限和按租户空闲回收；真实 Deno 2.9.3 常驻 Host + 每调用新 Worker 的 gVisor 验收：warm checkout + Worker 约 54ms，冷启动约 512ms；新增 bald 生命周期组件按租户上下文定时 Reap | cgroup pids.max 效果、sandbox-manager 对外 gRPC/proto 契约与 appspec 角色装配、更大规模隔离压力 |
+| P0.6 | Manager 默认 DenyAll、可信扫描检查、OCI/gVisor 后端与真实 runsc OCI lifecycle；cgroup memory/CPU/PIDs 实际效果；单次使用预热池、双层容量上限和按租户空闲回收；真实 Deno 2.9.3 常驻 Host + 每调用新 Worker 的 gVisor 验收：warm checkout + Worker 约 54ms，冷启动约 512ms；新增 bald 生命周期组件按租户上下文定时 Reap | sandbox-manager 对外 gRPC/proto 契约与 appspec 角色装配、更大规模隔离压力 |
 | P0.7 | Deno 宿主、TS SDK 与 Code Node；真实 Go gRPC 客户端验证权限、上下文精度、超时、Drain、停机 | 本机原型通过，T2 内核隔离依赖 P0.6 |
-| P0.8 | Egress Proxy 原型、本地 HTTPS 转发、特殊地址阻断用例、host 签名短期 bearer 授权器及 bald 独立服务装配骨架；egress-proxy 角色已通过 Bald doctor，组件按 fail-closed 生命周期挂载 CONNECT handler | 完整阻断矩阵、动态证书/策略 broker、生产密钥与沙箱网络接线 |
+| P0.8 | Egress Proxy 原型、本地 HTTPS 转发、完整特殊地址阻断矩阵、host 签名短期 bearer 授权器及 bald 独立服务装配骨架；egress-proxy 角色已通过 Bald doctor，组件按 fail-closed 生命周期挂载 CONNECT handler | 动态证书/策略 broker、生产密钥与沙箱网络接线 |
 | P0.9 | TS 飞书 Webhook 与本地长连接共用消息标准化；Webhook 和长连接 Host 均由 bald Component 管理，并送入内部 gRPC ingress；事务持久化与 outbox 到 P0 PostgreSQL Workflow 原型原子幂等；PG16 + JetStream 已证明持久化、重投、身份映射、Run 幂等、事务回滚、租户/工作区隔离、租约 fencing，以及 channel-gateway 进程崩溃后的 outbox 接管与 Trigger 去重；21 项 Deno 契约测试、真实 Deno→Go Webhook HTTP/gRPC 集成、adapter 子进程崩溃重启和卡片回调映射通过；卡片一次性令牌消费、Signal 转 `task.completed`、人工任务关闭与 SLA 竞态已实现并通过 PG16 集成；异步文件下载任务、文件多附件闸门、永久失败降级、S3 对象引用、Bald S3 本机兼容端点和 payload 脱敏也通过集成/单测 | 真实飞书应用与生产 S3/Vault 联调；由卡片发布端在发送时注入动作令牌。此 PG Trigger 路径是 P0 原型，不代表 D4/D5 的生产 Temporal 路径 |
-| P0.10 | PG 后端未达性能门槛；依据 A1 后备路线裁决采用 Temporal，D4/D5 与决策日志已更新 | cgroup pids.max 效果和出站代理矩阵仍待验收；Temporal adapter/部署列入 P1 |
+| P0.10 | PG 后端未达性能门槛；依据 A1 后备路线裁决采用 Temporal，D4/D5 与决策日志已更新；当前宿主环境已验证 gVisor 的 memory/CPU/PIDs cgroup 效果 | 出站代理矩阵仍待验收；Temporal adapter/部署列入 P1 |
 
 本轮常规门禁与独立 PG16 + JetStream 集成、Deno 验收通过；当前结构、依赖、租户隔离检查、lint、build 与全仓 race 也再次通过。完整 100k worker 负载正确性通过，但性能断言仍失败。capability-lint 为 4 个有效 Manifest、0 错误，保留不可逆能力已要求审批的警告。临时集成容器均已删除。上述通过不覆盖突发容量失败和未交付项。
 
 2026-12-18 CR-30 文件链路验收：worker 按租户领取下载任务、校验大小与 SHA-256、租约 fencing 后写入平台对象引用；所有附件到成功/永久失败终态后才开放 Trigger outbox。新增 Bald S3 兼容客户端本机 HTTP 端点上传测试（未知长度不可 seek 输入），限定非 TLS 端点只能是 loopback；HTTPS 保持直接流式上传。资源下载器覆盖未知长度 Feishu 响应及传输错误脱敏。全仓 race、lint、build、结构、依赖、租户隔离、Capability 与 Bald 生成门禁通过。真实飞书/S3/Vault 服务仍待部署联调。
 
-完整 Broker、Agent Runtime、控制面与设计器按 B1 属于后续 P1 工作包；提前实现的能力目录与 Broker 调用管线核心不代表生产适配器已完成。P0 尚未全部验收，尚未提交、推送。完整负载的环境、未达标数据与复现方式见 docs/p0-load-report.md。
+2026-12-18 P0.6 cgroup 实际效果复验：在当前 OrbStack ARM64 Linux VM 以 LANTAI_GVISOR_IGNORE_CGROUPS=0 make test-gvisor-containers 通过真实 runsc 验收。memory.max=256 MiB 对 320 MiB 触页负载产生 memory.events:max 增量并将峰值限制在约 256 MiB；cpu.max=500000 1000000 令忙循环产生 cpu.stat:nr_throttled 增量；pids.max=32 令进程突发被拒绝且 pids.events:max 从 3 增至 4。warm checkout + Deno Worker 约 51ms，cold sandbox + Host + Worker 约 472ms。sandbox-manager 对外 gRPC/proto 契约和更大规模隔离压力仍待后续契约与环境验收。
+
+2026-12-18 P0.8 阻断矩阵补验：egressproxy 单测按代码中的全部 IPv4/IPv6 特殊用途网段逐项验证解析拒绝，同时保留私网、环回、metadata、混合 DNS、NAT64、固定 IP 拨号和公网 IPv6 通过/拒绝路径。go test ./internal/sandbox/egressproxy -race -count=1 通过；动态证书/策略 broker、生产密钥与沙箱网络命名空间接线仍待部署契约。
+
+完整 Broker、Agent Runtime、控制面与设计器按 B1 属于后续 P1 工作包；提前实现的能力目录与 Broker 调用管线核心不代表生产适配器已完成。P0 尚未全部验收；本轮能在本地完成的实现与验证已经完成，外部依赖见当前验收快照。完整负载的环境、未达标数据与复现方式见 docs/p0-load-report.md。
 
 ## 历史实施记录
 

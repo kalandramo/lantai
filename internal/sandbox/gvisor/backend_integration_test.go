@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -131,6 +133,19 @@ func TestRunscOCILifecycle(t *testing.T) {
 			t.Fatalf("CPU quota did not throttle a busy workload: nr_throttled %d -> %d", beforeThrottled, afterThrottled)
 		}
 		t.Logf("cgroup CPU quota throttled busy workload (nr_throttled %d -> %d)", beforeThrottled, afterThrottled)
+		beforePIDsMax := readCounter(t, filepath.Join(cgroupPath, "pids.events"), "max")
+		pidCtx, pidCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		pidPressure := exec.CommandContext(pidCtx, "runsc", "exec", runtimeID(instance.TenantID, instance.ID), "/usr/local/bin/gvisor-integration.test", "-test.run=^TestSandboxPIDPressure$", "-lantai-sandbox-pid-pressure")
+		pidOut, pidErr := pidPressure.CombinedOutput()
+		pidCancel()
+		if pidErr != nil {
+			t.Fatalf("PID pressure workload: %v: %s", pidErr, pidOut)
+		}
+		afterPIDsMax := readCounter(t, filepath.Join(cgroupPath, "pids.events"), "max")
+		if afterPIDsMax <= beforePIDsMax {
+			t.Fatalf("pids.max did not reject a process burst: pids.events max %d -> %d; output=%s", beforePIDsMax, afterPIDsMax, pidOut)
+		}
+		t.Logf("cgroup pids.max rejected a process burst (pids.events max %d -> %d)", beforePIDsMax, afterPIDsMax)
 	}
 	if err := backend.Destroy(context.Background(), instance); err != nil {
 		t.Fatal(err)
@@ -140,6 +155,7 @@ func TestRunscOCILifecycle(t *testing.T) {
 
 var sandboxMemoryPressure = flag.Bool("lantai-sandbox-memory-pressure", false, "run the gVisor integration memory pressure workload")
 var sandboxCPUPressure = flag.Bool("lantai-sandbox-cpu-pressure", false, "run the gVisor integration CPU pressure workload")
+var sandboxPIDPressure = flag.Bool("lantai-sandbox-pid-pressure", false, "run the gVisor integration PID pressure workload")
 
 func TestSandboxMemoryPressure(t *testing.T) {
 	if !*sandboxMemoryPressure {
@@ -162,6 +178,32 @@ func TestSandboxCPUPressure(t *testing.T) {
 		counter++
 	}
 	runtime.KeepAlive(counter)
+}
+
+func TestSandboxPIDPressure(t *testing.T) {
+	if !*sandboxPIDPressure {
+		t.Skip("invoked only by the cgroup resource integration test")
+	}
+	children := make([]*exec.Cmd, 0, 64)
+	defer func() {
+		for _, child := range children {
+			if child.Process != nil {
+				_ = child.Process.Kill()
+			}
+			_ = child.Wait()
+		}
+	}()
+	for range 64 {
+		child := exec.Command("/bin/sleep", "5")
+		if err := child.Start(); err != nil {
+			if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOMEM) || strings.Contains(strings.ToLower(err.Error()), "resource temporarily unavailable") || strings.Contains(strings.ToLower(err.Error()), "cannot allocate memory") {
+				return
+			}
+			t.Fatalf("start PID pressure child: %v", err)
+		}
+		children = append(children, child)
+	}
+	t.Fatal("pids.max did not reject a process burst")
 }
 
 func assertCgroupLimits(t *testing.T, pid int) string {

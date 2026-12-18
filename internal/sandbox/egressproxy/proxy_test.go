@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -82,6 +83,22 @@ func TestResolveAllowedFailsClosed(t *testing.T) {
 			}
 			if err == nil && len(ips) == 0 {
 				t.Fatal("allowed target resolved to no addresses")
+			}
+		})
+	}
+}
+
+func TestResolveAllowedRejectsEveryBlockedSpecialPurposePrefix(t *testing.T) {
+	for _, prefix := range blockedPrefixes {
+		prefix := prefix
+		t.Run(prefix.String(), func(t *testing.T) {
+			p, err := New(validConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.cfg.Resolver = staticResolver{{IP: net.IP(netip.AddrFrom16(prefix.Addr().As16()).AsSlice())}}
+			if _, err := p.resolveAllowed(baseContext(), Policy{Hosts: []string{"api.example.com"}, Ports: []uint16{443}}, "api.example.com", 443); !errors.Is(err, ErrDenied) {
+				t.Fatalf("special-purpose prefix %s was allowed: %v", prefix, err)
 			}
 		})
 	}
