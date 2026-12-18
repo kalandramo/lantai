@@ -87,6 +87,30 @@ Deno.test("long connection messages share the Feishu normalization and trigger r
   }
 });
 
+Deno.test("long connection preserves millisecond message timestamps", () => {
+  const result = normalizeFeishuLongConnectionMessage({
+    event: {
+      event_id: "evt-ms-1",
+      tenant_key: "tenant-key-1",
+      sender: { sender_id: { open_id: "user-1" } },
+      message: {
+        message_id: "message-ms-1",
+        chat_id: "chat-1",
+        chat_type: "p2p",
+        message_type: "text",
+        content: JSON.stringify({ text: "already milliseconds" }),
+        create_time: "1797568396360",
+      },
+    },
+    botOpenId: "bot-1",
+    keywords: [],
+  });
+  assertEquals(result.kind, "trigger");
+  if (result.kind === "trigger") {
+    assertEquals(result.message.occurredAtUnixMs, 1797568396360);
+  }
+});
+
 Deno.test("long connection rejects malformed event metadata", () => {
   assertEquals(
     normalizeFeishuLongConnectionMessage({

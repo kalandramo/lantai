@@ -116,6 +116,17 @@ export type FeishuTriggerDecision =
   | { kind: "trigger"; message: NormalizedFeishuMessage }
   | { kind: "ignore"; reason: "group_not_addressed" };
 
+// Webhook headers use Unix seconds while Feishu long-connection message
+// envelopes can provide Unix milliseconds. Keep the wire contract in
+// milliseconds without multiplying an already-millisecond value again.
+function normalizeUnixTimestampMs(input: string): number | null {
+  const raw = Number(input);
+  if (!Number.isSafeInteger(raw) || raw < 0) return null;
+  if (raw >= 100_000_000_000) return raw;
+  if (raw > Number.MAX_SAFE_INTEGER / 1000) return null;
+  return raw * 1000;
+}
+
 export function decideFeishuMessageTrigger(input: {
   message: NormalizedFeishuMessage;
   keywords: readonly string[];
@@ -143,11 +154,8 @@ export function normalizeFeishuMessage(input: {
   if (!parsed.success) {
     return { kind: "reject", code: "invalid_message" };
   }
-  const occurredAtSeconds = Number(input.createTime);
-  if (
-    !Number.isSafeInteger(occurredAtSeconds) || occurredAtSeconds < 0 ||
-    occurredAtSeconds > Number.MAX_SAFE_INTEGER / 1000
-  ) {
+  const occurredAtUnixMs = normalizeUnixTimestampMs(input.createTime);
+  if (occurredAtUnixMs === null) {
     return { kind: "reject", code: "invalid_timestamp" };
   }
   const { message } = parsed.data;
@@ -188,7 +196,7 @@ export function normalizeFeishuMessage(input: {
     conversationId: message.chat_id,
     conversationKind: message.chat_type === "p2p" ? "direct" : "group",
     messageId: message.message_id,
-    occurredAtUnixMs: occurredAtSeconds * 1000,
+    occurredAtUnixMs,
     text,
     mentionsBot: input.botOpenId !== "" &&
       (message.mentions ?? []).some((mention) =>
@@ -204,13 +212,10 @@ export function normalizeFeishuCardAction(input: {
 }): CardActionNormalization {
   const parsed = CardActionEventSchema.safeParse(input.event);
   if (!parsed.success) return { kind: "reject", code: "invalid_card_action" };
-  const occurredAtSeconds = Number(
-    input.createTime || parsed.data.action_time || "",
+  const occurredAtUnixMs = normalizeUnixTimestampMs(
+    input.createTime || String(parsed.data.action_time || ""),
   );
-  if (
-    !Number.isSafeInteger(occurredAtSeconds) || occurredAtSeconds < 0 ||
-    occurredAtSeconds > Number.MAX_SAFE_INTEGER / 1000
-  ) {
+  if (occurredAtUnixMs === null) {
     return { kind: "reject", code: "invalid_timestamp" };
   }
   const value = CardActionValueSchema.safeParse(parsed.data.action.value);
@@ -229,7 +234,7 @@ export function normalizeFeishuCardAction(input: {
     senderOpenId: parsed.data.operator.open_id,
     messageId,
     conversationId: chatId,
-    occurredAtUnixMs: occurredAtSeconds * 1000,
+    occurredAtUnixMs,
     actionKey,
     valueJson: "{}",
     signalName: value.data.lantai_signal_name,
