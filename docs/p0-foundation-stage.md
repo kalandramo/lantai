@@ -6,7 +6,7 @@
 
 | 范围 | 已有证据 | 剩余验收 |
 |---|---|---|
-| P0.0–P0.4 | bald 服务装配、DSL/解释器、PG16 事务和租约、timer/signal/outbox、任务执行器进程崩溃接管 | P0.3 的 3000 tasks/s 尚未达到；完整 bald worker 服务进程故障验收仍缺 |
+| P0.0–P0.4 | bald 服务装配、DSL/解释器、PG16 事务和租约、timer/signal/outbox、任务执行器进程崩溃接管；workflow-engine 已完成真实 Bald 进程启动、gRPC health、worker runtime component 启动和 SIGTERM 退出验收 | P0.3 的 3000 tasks/s 尚未达到；多进程 worker 故障接管仍缺 |
 | P0.5 | 100k Run 完整 worker 负载：90k 等待、10k 双能力节点；20k 次调用无重复、10k durable 消息；全部执行 Run 的哈希链与完整快照回放一致 | 受控 100 Run/s 的 P95=64.778ms；最新突发 1169.1 tasks/s、P95=3.957s 未达标（预留批次 256）；受控 100 Run/s 下 P95=81.651ms 不代表容量通过；更大 reservation 收益有限，已按 A1 G2 后备路线裁决 Temporal |
 | P0.6 | Manager 默认 DenyAll、可信扫描检查、OCI/gVisor 后端与真实 runsc OCI lifecycle；cgroup memory/CPU/PIDs 实际效果；单次使用预热池、双层容量上限和按租户空闲回收；真实 Deno 2.9.3 常驻 Host + 每调用新 Worker 的 gVisor 验收：warm checkout + Worker 约 54ms，冷启动约 512ms；新增 bald 生命周期组件按租户上下文定时 Reap | sandbox-manager 对外 gRPC/proto 契约与 appspec 角色装配、更大规模隔离压力 |
 | P0.7 | Deno 宿主、TS SDK 与 Code Node；真实 Go gRPC 客户端验证权限、上下文精度、超时、Drain、停机 | 本机原型通过，T2 内核隔离依赖 P0.6 |
@@ -25,6 +25,8 @@
 2026-12-18 P0.9 本机真实飞书长连接启动验收：使用 zsh 中已配置的 Feishu App 凭证、Bot open ID、租户 key 及本地开发租户/工作区绑定，直接启动 `cmd/lantai-channel-gateway`。Bald 装配成功启动 channel-gateway runtime、Deno Feishu adapter 和 loopback 资源服务；适配器完成飞书平台 WebSocket 握手并输出 `component=feishu-ingress,status=ready,transport=long_connection`。本机 PostgreSQL 已从 dirty migration 10 修复并前进到 migration 14。随后真实私聊事件已到达 Go ingress，但因本地开发租户尚未建立 `ch.identity_bindings` 而按 fail-closed 规则记录为 `rejected`，没有创建 Trigger outbox；已通过飞书通讯录解析开发账号 `open_id` 并写入本地映射。当前尚未观察到映射后的第二条真实事件，因此 `accepted`、outbox 投递和 Trigger 仍待再次发送消息后验收。
 
 2026-12-18 P0.9 本机 Vault/S3 联调验收：启动本机 Vault 开发容器和 S3 兼容服务，向 Vault 写入开发凭证并只在 `cp.secrets` 保存租户范围 secret ref；使用项目真实 `channelVaultSecretResolver` 和 Bald S3 客户端完成对象上传。验证了 loopback HTTP S3 端点、非 seek 输入、对象引用生成以及凭证不进入对象 URI；临时联调测试文件已删除，生产 S3/Vault 部署仍属于外部环境验收。
+
+2026-12-18 P0.0 workflow-engine 进程验收：本机共享 zsh 环境变量使 Bald StrictContract 首次拒绝 `feishu`、`tenant`、`workspace` 业务段；按现有本地开发配置约定将这些共享段显式加入 workflow-engine 与 egress-proxy 的角色契约，并补充契约单测。修复后用本机 PostgreSQL 16 和 NATS JetStream 启动 `cmd/lantai-workflow-engine`，日志确认 `workflow-runtime` component started、Bald app started；gRPC health probe 返回 `SERVING`，向进程发送 SIGTERM 后日志确认 graceful shutdown 且退出码为 0。该证据覆盖完整 Bald worker 服务进程启动与停机，不覆盖多进程任务故障接管或 P0.3 吞吐目标。
 
 完整 Broker、Agent Runtime、控制面与设计器按 B1 属于后续 P1 工作包；提前实现的能力目录与 Broker 调用管线核心不代表生产适配器已完成。P0 尚未全部验收；本轮能在本地完成的实现与验证已经完成，外部依赖见当前验收快照。完整负载的环境、未达标数据与复现方式见 docs/p0-load-report.md。
 

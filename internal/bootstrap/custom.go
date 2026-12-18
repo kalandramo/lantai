@@ -30,7 +30,11 @@ func customOptions(role string) []app.Option {
 		// 本角色有 gRPC 面：拦截器链按契约段构造（newGRPCChain）。
 		triggerService := platform.NewDeferredChannelTriggerService()
 		return []app.Option{
-			app.StrictContract("db", "internal", "nats"),
+			// The local development environment deliberately shares tenant, workspace,
+			// and Feishu identity settings across role processes. Keep those business
+			// sections declared here so Bald's env-layer strict contract does not reject
+			// valid settings before the worker can start.
+			app.StrictContract("db", "feishu", "internal", "nats", "tenant", "workspace"),
 			api.WithGRPCOptionsContract(newGRPCChain),
 			app.WithGRPC(func(server *grpc.Server) {
 				triggerv1.RegisterWorkflowTriggerServiceServer(server, triggerService)
@@ -73,7 +77,7 @@ func customOptions(role string) []app.Option {
 	if role == "egress-proxy" {
 		proxy := platform.NewDeferredEgressProxy()
 		return []app.Option{
-			app.StrictContract("db", "egress", "internal"),
+			app.StrictContract("db", "egress", "feishu", "internal", "tenant", "workspace"),
 			// The generated HTTP contract is a placeholder router. The egress
 			// component owns the CONNECT surface and is installed after its
 			// certificate and token verifier are ready.

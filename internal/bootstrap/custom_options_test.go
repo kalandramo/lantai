@@ -7,14 +7,14 @@ import (
 	"github.com/kalandramo/bald/api"
 )
 
-func TestCustomOptionsAllowOnlyRoleOwnedConfigSections(t *testing.T) {
+func TestCustomOptionsDeclareAllSharedRuntimeConfigSections(t *testing.T) {
 	cases := []struct {
 		role     string
 		sections []string
 	}{
-		{string(RoleWorkflowEngine), []string{"db", "internal", "nats"}},
+		{string(RoleWorkflowEngine), []string{"db", "feishu", "internal", "nats", "tenant", "workspace"}},
 		{string(RoleChannelGateway), []string{"channel", "db", "deno", "feishu", "internal", "tenant", "workspace"}},
-		{string(RoleEgressProxy), []string{"db", "egress", "internal"}},
+		{string(RoleEgressProxy), []string{"db", "egress", "feishu", "internal", "tenant", "workspace"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.role, func(t *testing.T) {
