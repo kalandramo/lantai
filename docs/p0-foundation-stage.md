@@ -22,7 +22,7 @@
 
 2026-12-18 P0.8 阻断矩阵补验：egressproxy 单测按代码中的全部 IPv4/IPv6 特殊用途网段逐项验证解析拒绝，同时保留私网、环回、metadata、混合 DNS、NAT64、固定 IP 拨号和公网 IPv6 通过/拒绝路径。go test ./internal/sandbox/egressproxy -race -count=1 通过；动态证书/策略 broker、生产密钥与沙箱网络命名空间接线仍待部署契约。
 
-2026-12-18 P0.9 本机真实飞书长连接启动验收：使用 zsh 中已配置的 Feishu App 凭证、Bot open ID、租户 key 及本地开发租户/工作区绑定，直接启动 `cmd/lantai-channel-gateway`。Bald 装配成功启动 channel-gateway runtime、Deno Feishu adapter 和 loopback 资源服务；适配器完成飞书平台 WebSocket 握手并输出 `component=feishu-ingress,status=ready,transport=long_connection`。本机 PostgreSQL 已从 dirty migration 10 修复并前进到 migration 14。该证据覆盖真实凭证握手、项目级组件装配和本地依赖就绪；尚未发送真实消息，因此入站事件持久化、outbox 投递和 Trigger 仍待用户发消息后验收。
+2026-12-18 P0.9 本机真实飞书长连接启动验收：使用 zsh 中已配置的 Feishu App 凭证、Bot open ID、租户 key 及本地开发租户/工作区绑定，直接启动 `cmd/lantai-channel-gateway`。Bald 装配成功启动 channel-gateway runtime、Deno Feishu adapter 和 loopback 资源服务；适配器完成飞书平台 WebSocket 握手并输出 `component=feishu-ingress,status=ready,transport=long_connection`。本机 PostgreSQL 已从 dirty migration 10 修复并前进到 migration 14。随后真实私聊事件已到达 Go ingress，但因本地开发租户尚未建立 `ch.identity_bindings` 而按 fail-closed 规则记录为 `rejected`，没有创建 Trigger outbox；已通过飞书通讯录解析开发账号 `open_id` 并写入本地映射。当前尚未观察到映射后的第二条真实事件，因此 `accepted`、outbox 投递和 Trigger 仍待再次发送消息后验收。
 
 完整 Broker、Agent Runtime、控制面与设计器按 B1 属于后续 P1 工作包；提前实现的能力目录与 Broker 调用管线核心不代表生产适配器已完成。P0 尚未全部验收；本轮能在本地完成的实现与验证已经完成，外部依赖见当前验收快照。完整负载的环境、未达标数据与复现方式见 docs/p0-load-report.md。
 
