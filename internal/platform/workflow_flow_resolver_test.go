@@ -3,6 +3,8 @@ package platform
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/kalandramo/lantai/internal/workflow/interpreter"
 )
 
 func TestCompileStoredFlowUsesPinnedVersion(t *testing.T) {
@@ -27,6 +29,30 @@ func TestCompileStoredFlowRejectsInvalidOrUnsupportedDefinitions(t *testing.T) {
 				t.Fatal("compileStoredFlow succeeded for invalid definition")
 			}
 		})
+	}
+}
+
+func TestFlowResolverCacheSeparatesScopeAndEvictsOldest(t *testing.T) {
+	cache := newFlowResolverCache()
+	flow, err := compileStoredFlow(testFlowDefinition(t, "end"), "demo", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := flowResolverCacheKey{tenantID: "tenant-a", workspaceID: "workspace-a", name: "demo", version: 1}
+	second := flowResolverCacheKey{tenantID: "tenant-b", workspaceID: "workspace-a", name: "demo", version: 1}
+	cache.put(first, flow)
+	if got, ok := cache.get(first); !ok || got != flow {
+		t.Fatal("cache did not return the compiled flow")
+	}
+	if _, ok := cache.get(second); ok {
+		t.Fatal("cache crossed tenant scope")
+	}
+	for i := 0; i < flowResolverCacheCapacity; i++ {
+		key := flowResolverCacheKey{tenantID: "tenant-a", workspaceID: "workspace-a", name: "demo", version: int64(i + 2)}
+		cache.put(key, &interpreter.Flow{})
+	}
+	if _, ok := cache.get(first); ok {
+		t.Fatal("cache did not evict the oldest entry")
 	}
 }
 

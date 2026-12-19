@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -104,6 +105,42 @@ func TestStartRunPersistsExecutionContextWithInitialTransition(t *testing.T) {
 		restored.PolicyVer != ec.PolicyVer || restored.DataClass != ec.DataClass || !restored.Deadline.Equal(ec.Deadline) || tasks != 1 || events != 1 {
 		t.Fatalf("Run start mismatch: status=%s seq=%d state=%+v restored=%+v tasks=%d events=%d", status, seq, state, restored, tasks, events)
 	}
+
+	projectionRunID := uuid.NewString()
+	projectionEC := ec
+	projectionEC.RunID = projectionRunID
+	projectionCtx := execctx.MustInject(ctx, projectionEC)
+	projected, err := StartRunProjection(projectionCtx, app, interpreter.New(nil), flowID, "temporal-trigger", flow, json.RawMessage(`{"source":"temporal"}`), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retried, err := StartRunProjection(projectionCtx, app, interpreter.New(nil), flowID, "temporal-trigger", flow, json.RawMessage(`{"source":"temporal"}`), at)
+	if err != nil || !reflect.DeepEqual(projected, retried) {
+		t.Fatalf("projection start was not idempotent: state=%+v retry=%+v err=%v", projected, retried, err)
+	}
+	completed, err := interpreter.New(nil).Next(projected, interpreter.Event{
+		Seq: projected.Seq + 1, Kind: interpreter.EvNodeSucceeded, OccurredAt: at.Add(time.Second),
+		NodeID: "fetch", Attempt: 1, Output: json.RawMessage(`{"ok":true}`),
+	}, flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyProjectionTransition(projectionCtx, app, completed, projected.Seq, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyProjectionTransition(projectionCtx, app, completed, projected.Seq, at.Add(time.Second)); err != nil {
+		t.Fatalf("projection transition retry was not idempotent: %v", err)
+	}
+	var projectionTasks, projectionEvents int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM wf.tasks WHERE tenant_id=$1 AND run_id=$2", tenant, projectionRunID).Scan(&projectionTasks); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM wf.run_events WHERE tenant_id=$1 AND run_id=$2", tenant, projectionRunID).Scan(&projectionEvents); err != nil {
+		t.Fatal(err)
+	}
+	if completed.State.Status != interpreter.StatusSucceeded || projectionTasks != 0 || projectionEvents != 2 {
+		t.Fatalf("projection run mismatch: state=%+v tasks=%d events=%d", completed.State, projectionTasks, projectionEvents)
+	}
 }
 
 func startRunRole(t *testing.T, db *pgxpool.Pool) TransactionSource {
@@ -158,6 +195,27 @@ func (tx startTaskFailureTx) Exec(ctx context.Context, sql string, args ...any) 
 		return pgconn.CommandTag{}, errStartTaskWrite
 	}
 	return tx.Tx.Exec(ctx, sql, args...)
+}
+
+func (tx startTaskFailureTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return &startTaskFailureBatchResults{BatchResults: tx.Tx.SendBatch(ctx, batch), batch: batch, reached: tx.reached}
+}
+
+type startTaskFailureBatchResults struct {
+	pgx.BatchResults
+	batch   *pgx.Batch
+	reached *bool
+	index   int
+}
+
+func (r *startTaskFailureBatchResults) Exec() (pgconn.CommandTag, error) {
+	if r.index < len(r.batch.QueuedQueries) && strings.Contains(r.batch.QueuedQueries[r.index].SQL, "INSERT INTO wf.tasks") {
+		*r.reached = true
+		r.index++
+		return pgconn.CommandTag{}, errStartTaskWrite
+	}
+	r.index++
+	return r.BatchResults.Exec()
 }
 
 func TestStartRunRollbackDeadlineAndTenantIsolation(t *testing.T) {

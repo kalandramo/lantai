@@ -12,9 +12,11 @@
 | P0.7 | Deno 宿主、TS SDK 与 Code Node；真实 Go gRPC 客户端验证权限、上下文精度、超时、Drain、停机 | 本机原型通过，T2 内核隔离依赖 P0.6 |
 | P0.8 | Egress Proxy 原型、本地 HTTPS 转发、完整特殊地址阻断矩阵、host 签名短期 bearer 授权器及 bald 独立服务装配骨架；egress-proxy 角色已通过 Bald doctor，组件按 fail-closed 生命周期挂载 CONNECT handler | 动态证书/策略 broker、生产密钥与沙箱网络接线 |
 | P0.9 | TS 飞书 Webhook 与本地长连接共用消息标准化；Webhook 和长连接 Host 均由 bald Component 管理，并送入内部 gRPC ingress；事务持久化与 outbox 到 P0 PostgreSQL Workflow 原型原子幂等；PG16 + JetStream 已证明持久化、重投、身份映射、Run 幂等、事务回滚、租户/工作区隔离、租约 fencing，以及 channel-gateway 进程崩溃后的 outbox 接管与 Trigger 去重；21 项 Deno 契约测试、真实 Deno→Go Webhook HTTP/gRPC 集成、adapter 子进程崩溃重启和卡片回调映射通过；卡片一次性令牌消费、Signal 转 `task.completed`、人工任务关闭与 SLA 竞态已实现并通过 PG16 集成；异步文件下载任务、文件多附件闸门、永久失败降级、S3 对象引用、Bald S3 本机兼容端点和 payload 脱敏也通过集成/单测；真实飞书私聊事件已完成长连接→Go ingress→持久化 accepted→outbox→workflow Trigger RPC，并用本地无副作用 Flow/Trigger 验证创建并成功完成 Run | 生产 S3/Vault 联调、生产 Flow/Trigger 与卡片发布端的动作令牌注入。此 PG Trigger 路径是 P0 原型，不代表 D4/D5 的生产 Temporal 路径 |
-| P0.10 | PG 后端未达性能门槛；依据 A1 后备路线裁决采用 Temporal，D4/D5 与决策日志已更新；当前宿主环境已验证 gVisor 的 memory/CPU/PIDs cgroup 效果，egress proxy 完整特殊地址阻断矩阵也已通过 | Temporal adapter/部署列入 P1 |
+| P0.10 | PG 后端未达性能门槛；依据 A1 后备路线裁决采用 Temporal，D4/D5 与决策日志已更新；当前宿主环境已验证 gVisor 的 memory/CPU/PIDs cgroup 效果，egress proxy 完整特殊地址阻断矩阵也已通过 | Temporal control adapter 与投影幂等基础已落地；Workflow/Activity worker 注册、部署恢复与生产切换仍列入 P1 |
 
 本轮常规门禁与独立 PG16 + JetStream 集成、Deno 验收通过；当前结构、依赖、租户隔离检查、lint、build 与全仓 race 也再次通过。完整 100k worker 负载正确性通过，但性能断言仍失败。capability-lint 为 4 个有效 Manifest、0 错误，保留不可逆能力已要求审批的警告。临时集成容器均已删除。上述通过不覆盖突发容量失败和未交付项。
+
+2026-12-19 P1-A/B 基础接线：新增 internal/workflow/port.Backend 作为 API、Channel、Agent 到执行后端的唯一控制边界；Temporal adapter 已实现 Start/Signal/Cancel/Query 的租户与 Run 作用域校验，取消通过 Workflow signal 进入解释器事件链；PG 投影增加可重试的 Start/Transition 幂等入口，持久命令支持稳定序列化往返。该批次只完成控制面与投影基础，不宣称 Temporal Workflow/Activity worker、部署恢复或生产切换已完成。
 
 2026-12-18 CR-30 文件链路验收：worker 按租户领取下载任务、校验大小与 SHA-256、租约 fencing 后写入平台对象引用；所有附件到成功/永久失败终态后才开放 Trigger outbox。新增 Bald S3 兼容客户端本机 HTTP 端点上传测试（未知长度不可 seek 输入），限定非 TLS 端点只能是 loopback；HTTPS 保持直接流式上传。资源下载器覆盖未知长度 Feishu 响应及传输错误脱敏。全仓 race、lint、build、结构、依赖、租户隔离、Capability 与 Bald 生成门禁通过。真实飞书/S3/Vault 服务仍待部署联调。
 

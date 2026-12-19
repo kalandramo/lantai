@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kalandramo/lantai/internal/execctx"
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
+	store "github.com/kalandramo/lantai/internal/workflow/store/gen"
 )
 
 var ErrTaskTransitionMismatch = errors.New("engine: transition event does not match claimed work item")
@@ -29,6 +31,38 @@ func ApplyTransition(ctx context.Context, db TransactionSource, tr interpreter.T
 	}
 	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		return NewApplier(tx).Apply(ctx, tr, expectedVersion, at)
+	})
+}
+
+// ApplyProjectionTransition applies a transition produced by the durable
+// workflow backend and treats an identical already-committed event as success.
+// That makes activity retries safe while preserving one transaction per event.
+func ApplyProjectionTransition(ctx context.Context, db TransactionSource, tr interpreter.Transition, expectedVersion int64, at time.Time) error {
+	ec, err := transitionContext(ctx, tr)
+	if err != nil {
+		return err
+	}
+	if db == nil {
+		return errors.New("engine: nil transition database")
+	}
+	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := store.New(tx).SetLocalTenant(ctx, ec.TenantID); err != nil {
+			return err
+		}
+		persisted, version, err := lockRunState(ctx, tx, ec.TenantID, tr.State.RunID)
+		if err != nil {
+			return err
+		}
+		if persisted.Seq == tr.State.Seq {
+			if reflect.DeepEqual(persisted, tr.State) {
+				return nil
+			}
+			return fmt.Errorf("%w: persisted event sequence %d has a different state", ErrConcurrentUpdate, persisted.Seq)
+		}
+		if version != expectedVersion {
+			return fmt.Errorf("%w: run=%s expected_version=%d actual_version=%d", ErrConcurrentUpdate, tr.State.RunID, expectedVersion, version)
+		}
+		return NewProjectionApplier(tx).Apply(ctx, tr, expectedVersion, at)
 	})
 }
 

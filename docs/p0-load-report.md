@@ -50,6 +50,14 @@ make workflow-load-test 与 test/chaos/workflow_load.sql 只衡量数据库领�
 
 Claim 原语基准不含共享租户调度、解释器、FlowVersion 解析、完成事务或 JetStream，不能作为真实执行吞吐与 NFR-PERF-02 的证据。
 
+## 本机资源诊断（2026-12-19）
+
+3000 tasks/s 与调度 P95 <200ms 的项目门槛没有指定参考硬件型号或资源配额，因此不能据此判定某台机器“硬件达标”。为回答本机资源是否可能限制结果，在相同 100k 突发负载（90k waiting、10k executable、20k capability task）下，以 concurrency=64、task batch=100、scheduler reservation=1024 连跑三轮，并采集宿主机 CPU 与 PG/NATS 容器资源。
+
+本机为 Apple M4、10 个逻辑 CPU、16 GiB RAM；Go worker 运行于 macOS ARM64，PostgreSQL 16.16 与 JetStream 运行于 OrbStack ARM64 Linux VM。OrbStack VM 暴露 10 CPU、7.8 GiB RAM。三轮吞吐为 1,397.5、1,538.0、1,560.1 tasks/s；调度 P95 为 308ms、1,917ms、652ms；正确性均通过，性能门槛均未通过。宿主机 CPU 忙碌率采样中位数为 88.05%、峰值 96.52%，PostgreSQL 容器峰值约 363% CPU、1.53 GiB 内存。压测间隙的宿主 CPU 忙碌率中位数约 26.44%，说明主机还存在背景负载。
+
+这组诊断说明当前本机运行环境接近 CPU 上限，吞吐和 P95 会受主机负载影响；采样只有三轮且延迟波动明显，所以不作为稳定容量结论，也不能将差距单独归因于硬件或代码。Go worker 在宿主机、数据库和 JetStream 在虚拟机的拓扑也不等同于目标 Linux 部署。目标环境规格确定后，需按相同数据量、语义和并发参数复测，并另采集 CPU、内存、磁盘和数据库等待指标。结构化原始数据见 [workflow-hardware-assessment.json](measurements/p0/workflow-hardware-assessment.json)。
+
 
 ## 调度器迭代记录（2026-12-16）
 

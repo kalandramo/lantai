@@ -11,6 +11,7 @@ package interpreter
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -334,4 +335,54 @@ func MarshalCommands(cmds []Command) ([]byte, error) {
 		out = append(out, wrapped{Kind: c.Kind(), Cmd: c})
 	}
 	return json.Marshal(out)
+}
+
+// UnmarshalCommands decodes the stable command envelope used by durable
+// backends to pass interpreter output to a transactional projection activity.
+func UnmarshalCommands(encoded []byte) ([]Command, error) {
+	type wrapped struct {
+		Kind string          `json:"kind"`
+		Cmd  json.RawMessage `json:"cmd"`
+	}
+	var items []wrapped
+	if err := json.Unmarshal(encoded, &items); err != nil {
+		return nil, fmt.Errorf("decode interpreter commands: %w", err)
+	}
+	commands := make([]Command, 0, len(items))
+	for index, item := range items {
+		var command Command
+		switch item.Kind {
+		case "append_run_event":
+			command = &AppendRunEvent{}
+		case "set_run_status":
+			command = &SetRunStatus{}
+		case "start_node_execution":
+			command = &StartNodeExecution{}
+		case "finish_node_execution":
+			command = &FinishNodeExecution{}
+		case "invoke_capability":
+			command = &InvokeCapability{}
+		case "schedule_timer":
+			command = &ScheduleTimer{}
+		case "cancel_timer":
+			command = &CancelTimer{}
+		case "publish_outbox":
+			command = &PublishOutbox{}
+		case "create_human_task":
+			command = &CreateHumanTask{}
+		case "escalate_human_task":
+			command = &EscalateHumanTask{}
+		case "close_human_task":
+			command = &CloseHumanTask{}
+		case "consume_signal":
+			command = &ConsumeSignal{}
+		default:
+			return nil, fmt.Errorf("decode interpreter command %d: unknown kind %q", index, item.Kind)
+		}
+		if err := json.Unmarshal(item.Cmd, command); err != nil {
+			return nil, fmt.Errorf("decode interpreter command %d (%s): %w", index, item.Kind, err)
+		}
+		commands = append(commands, command)
+	}
+	return commands, nil
 }

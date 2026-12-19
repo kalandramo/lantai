@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
@@ -23,12 +24,79 @@ import (
 // 就说明解释器该补，而不是引擎去推断。唯一的例外是本文件顶部的三类机械映射：
 // 状态拼写（CR-18）、字符串键到 uuid（CR-21）、事件哈希链（CR-20）。
 type Applier struct {
-	q *store.Queries
+	q                      *store.Queries
+	readQ                  *store.Queries
+	tx                     pgx.Tx
+	batch                  *pgx.Batch
+	batchDB                *applierBatchDB
+	enqueueCapabilityTasks bool
 }
 
 // NewApplier 绑定一个事务。每条事件一个 Applier，不复用。
 func NewApplier(tx pgx.Tx) *Applier {
-	return &Applier{q: store.New(tx)}
+	return newApplier(tx, true)
+}
+
+// NewProjectionApplier applies the same transactional Run projection as
+// NewApplier but leaves capability scheduling to the external workflow backend.
+func NewProjectionApplier(tx pgx.Tx) *Applier {
+	return newApplier(tx, false)
+}
+
+func newApplier(tx pgx.Tx, enqueueCapabilityTasks bool) *Applier {
+	batch := &pgx.Batch{}
+	batchDB := &applierBatchDB{batch: batch}
+	return &Applier{
+		q: store.New(batchDB), readQ: store.New(tx), tx: tx,
+		batch: batch, batchDB: batchDB, enqueueCapabilityTasks: enqueueCapabilityTasks,
+	}
+}
+
+// applierBatchDB queues write-only sqlc calls so a transition uses one database
+// round trip for its independent writes. Reads and the final optimistic update
+// still use the real transaction directly, preserving the existing transaction
+// and fencing boundaries.
+type applierBatchDB struct {
+	batch *pgx.Batch
+	count int
+}
+
+func (b *applierBatchDB) Exec(_ context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
+	b.batch.Queue(sql, args...)
+	b.count++
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func (b *applierBatchDB) Query(context.Context, string, ...interface{}) (pgx.Rows, error) {
+	return nil, errors.New("engine: unexpected query in write batch")
+}
+
+func (b *applierBatchDB) QueryRow(context.Context, string, ...interface{}) pgx.Row {
+	return applierBatchRow{err: errors.New("engine: unexpected query row in write batch")}
+}
+
+type applierBatchRow struct{ err error }
+
+func (r applierBatchRow) Scan(...interface{}) error { return r.err }
+
+func (a *Applier) flush(ctx context.Context) error {
+	if a.batchDB == nil || a.batchDB.count == 0 {
+		return nil
+	}
+	results := a.tx.SendBatch(ctx, a.batch)
+	for range a.batchDB.count {
+		if _, err := results.Exec(); err != nil {
+			return errors.Join(err, results.Close())
+		}
+	}
+	if err := results.Close(); err != nil {
+		return err
+	}
+	a.batch = &pgx.Batch{}
+	a.batchDB.batch = a.batch
+	a.batchDB.count = 0
+	a.q = store.New(a.batchDB)
+	return nil
 }
 
 var (
@@ -73,14 +141,22 @@ func (a *Applier) Apply(ctx context.Context, tr interpreter.Transition, expected
 	}
 	// RLS policy context belongs to the caller's transaction. Setting it here makes
 	// the tenant identity used by every statement in this Apply explicit and local.
-	if err := a.q.SetLocalTenant(ctx, ec.TenantID); err != nil {
+	if err := a.readQ.SetLocalTenant(ctx, ec.TenantID); err != nil {
 		return fmt.Errorf("set transaction tenant: %w", err)
 	}
 	outboxIndex := 0
 	for _, cmd := range tr.Commands {
+		if _, ok := cmd.(*interpreter.AppendRunEvent); ok {
+			if err := a.flush(ctx); err != nil {
+				return fmt.Errorf("flush transition writes: %w", err)
+			}
+		}
 		if err := a.applyOne(ctx, tenantID, runID, tr.State, cmd, &outboxIndex, at); err != nil {
 			return fmt.Errorf("命令 %s: %w", cmd.Kind(), err)
 		}
+	}
+	if err := a.flush(ctx); err != nil {
+		return fmt.Errorf("flush transition writes: %w", err)
 	}
 	return a.saveSnapshot(ctx, tenantID, runID, tr.State, expectedVersion, at)
 }
@@ -262,6 +338,9 @@ func (a *Applier) invokeCapability(
 	}); err != nil {
 		return err
 	}
+	if !a.enqueueCapabilityTasks {
+		return nil
+	}
 
 	attempt, err := attempt32(c.Attempt)
 	if err != nil {
@@ -290,7 +369,7 @@ func (a *Applier) appendEvent(
 	if c.SchemaVersion < 0 || c.SchemaVersion > math.MaxInt16 {
 		return ErrBadSchemaVersion
 	}
-	prev, err := a.q.LastRunEventHash(ctx, store.LastRunEventHashParams{
+	prev, err := a.readQ.LastRunEventHash(ctx, store.LastRunEventHashParams{
 		TenantID: tenantID,
 		RunID:    runID,
 	})
@@ -302,7 +381,7 @@ func (a *Applier) appendEvent(
 	}
 
 	payload := orEmptyJSON(c.Payload)
-	canonicalPayload, err := a.q.CanonicalRunEventPayload(ctx, store.CanonicalRunEventPayloadParams{
+	canonicalPayload, err := a.readQ.CanonicalRunEventPayload(ctx, store.CanonicalRunEventPayloadParams{
 		TenantID: tenantID, RunID: runID, Payload: payload,
 	})
 	if err != nil {
@@ -348,7 +427,7 @@ func (a *Applier) saveSnapshot(
 	if err != nil {
 		return err
 	}
-	rows, err := a.q.UpdateRunSnapshot(ctx, store.UpdateRunSnapshotParams{
+	rows, err := a.readQ.UpdateRunSnapshot(ctx, store.UpdateRunSnapshotParams{
 		TenantID:        tenantID,
 		RunID:           runID,
 		Context:         snapshot,

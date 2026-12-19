@@ -1,10 +1,40 @@
 package interpreter
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 	"time"
 )
+
+func TestMarshalCommandsRoundTripForDurableBackend(t *testing.T) {
+	commands := []Command{
+		&AppendRunEvent{Seq: 2, EventKind: EvNodeSucceeded, OccurredAt: time.Unix(200, 0), Payload: json.RawMessage(`{"ok":true}`)},
+		&InvokeCapability{NodeID: "step", Attempt: 1, Capability: "echo@1", IdempotencyKey: "run/step", Input: json.RawMessage(`{"value":1}`)},
+		&ScheduleTimer{TimerID: "timer-1", FireAt: time.Unix(300, 0), NodeID: "step", Attempt: 1, Purpose: "retry"},
+	}
+	encoded, err := MarshalCommands(commands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := UnmarshalCommands(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundTrip, err := MarshalCommands(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(encoded, roundTrip) {
+		t.Fatal("command encoding changed after round trip")
+	}
+}
+
+func TestUnmarshalCommandsRejectsUnknownKind(t *testing.T) {
+	if _, err := UnmarshalCommands([]byte(`[{"kind":"go_to","cmd":{}}]`)); err == nil {
+		t.Fatal("unknown command kind was accepted")
+	}
+}
 
 func TestVersionedNodeEventUsesC10FieldsAndDecodes(t *testing.T) {
 	state := State{NodeID: "review", Attempt: 2, FlowVersion: 7}

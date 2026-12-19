@@ -22,6 +22,7 @@ const (
 	defaultTenantBatch          = 32
 	defaultOutboxBatch          = 50
 	defaultSchedulerReservation = 32
+	defaultTaskBatch            = 8
 )
 
 // WorkflowWorkerConfig supplies the runtime dependencies owned by platform
@@ -40,6 +41,7 @@ type WorkflowWorkerConfig struct {
 	Concurrency      int
 	TenantBatch      int32
 	OutboxBatch      int32
+	TaskBatch        int32
 	OnCycleFailure   func(error)
 	// OnTaskScheduled observes ready-to-dispatch delay, including queue backlog.
 	// The observer must be concurrency-safe and return promptly.
@@ -83,6 +85,12 @@ func NewWorkflowWorkerComponent(cfg WorkflowWorkerConfig) (api.Component, error)
 	}
 	if cfg.OutboxBatch <= 0 {
 		cfg.OutboxBatch = defaultOutboxBatch
+	}
+	if cfg.TaskBatch <= 0 {
+		cfg.TaskBatch = defaultTaskBatch
+	}
+	if cfg.TaskBatch > 100 {
+		return nil, errors.New("platform: task batch cannot exceed 100")
 	}
 	if cfg.SchedulerReservation <= 0 {
 		cfg.SchedulerReservation = min(defaultSchedulerReservation, cfg.Concurrency)
@@ -235,7 +243,7 @@ func (w *workflowWorker) runTaskCycle(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	tasks, err := engine.ClaimTenantTasks(tenantCtx, w.cfg.DB, "capability", w.cfg.WorkerID, 1, w.cfg.Deadline)
+	tasks, err := engine.ClaimTenantTasks(tenantCtx, w.cfg.DB, "capability", w.cfg.WorkerID, w.cfg.TaskBatch, w.cfg.Deadline)
 	if err != nil {
 		return false, fmt.Errorf("claim capability task for tenant %s: %w", tenantID, err)
 	}

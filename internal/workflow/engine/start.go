@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +32,74 @@ func StartRun(ctx context.Context, db TransactionSource, it *interpreter.Interpr
 // StartRunTx starts a Run inside a caller-owned transaction. It lets platform
 // ingress atomically commit a durable event receipt with all matching Runs.
 func StartRunTx(ctx context.Context, tx pgx.Tx, it *interpreter.Interpreter, flowID, triggerID string, flow *interpreter.Flow, inputs json.RawMessage, at time.Time) error {
+	return startRunTx(ctx, tx, it, flowID, triggerID, flow, inputs, at, false)
+}
+
+// StartRunProjection creates a Run for a durable backend and is safe to retry
+// after an Activity committed but its completion was not recorded.
+func StartRunProjection(ctx context.Context, db TransactionSource, it *interpreter.Interpreter, flowID, triggerID string, flow *interpreter.Flow, inputs json.RawMessage, at time.Time) (interpreter.State, error) {
+	if db == nil || it == nil || flow == nil || !json.Valid(inputs) || at.IsZero() {
+		return interpreter.State{}, ErrInvalidRunStart
+	}
+	ec, err := execctx.FromContext(ctx)
+	if err != nil {
+		return interpreter.State{}, err
+	}
+	initial := interpreter.State{
+		RunID: ec.RunID, TenantID: ec.TenantID, WorkspaceID: ec.WorkspaceID,
+		FlowName: flow.Name, FlowVersion: flow.Version, Status: interpreter.StatusPending,
+	}
+	transition, err := it.Next(initial, interpreter.Event{Seq: 1, Kind: interpreter.EvRunStarted, OccurredAt: at, Inputs: inputs}, flow)
+	if err != nil {
+		return interpreter.State{}, fmt.Errorf("interpret run.started: %w", err)
+	}
+	var result interpreter.State
+	err = pgx.BeginTxFunc(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := store.New(tx).SetLocalTenant(ctx, ec.TenantID); err != nil {
+			return err
+		}
+		persisted, _, err := lockRunState(ctx, tx, ec.TenantID, ec.RunID)
+		if err == nil {
+			if !reflect.DeepEqual(persisted, transition.State) {
+				return fmt.Errorf("%w: Run ID already belongs to a different start", ErrInvalidRunStart)
+			}
+			var storedFlowID, storedTriggerID string
+			var storedExecutionContext []byte
+			err := tx.QueryRow(ctx, `SELECT flow_id::text, trigger_id, execution_context FROM wf.runs WHERE tenant_id = $1::uuid AND run_id = $2::uuid`, ec.TenantID, ec.RunID).
+				Scan(&storedFlowID, &storedTriggerID, &storedExecutionContext)
+			if err != nil {
+				return err
+			}
+			parsedFlowID, err := parseUUID(flowID)
+			if err != nil {
+				return err
+			}
+			expectedExecutionContext, err := execctx.MarshalRunSnapshot(ctx)
+			if err != nil {
+				return err
+			}
+			if storedFlowID != uuidString(parsedFlowID) || storedTriggerID != triggerID || !bytes.Equal(storedExecutionContext, expectedExecutionContext) {
+				return fmt.Errorf("%w: existing Run start metadata differs", ErrInvalidRunStart)
+			}
+			result = persisted
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err := startRunTx(ctx, tx, it, flowID, triggerID, flow, inputs, at, true); err != nil {
+			return err
+		}
+		result = transition.State
+		return nil
+	})
+	if err != nil {
+		return interpreter.State{}, err
+	}
+	return result, nil
+}
+
+func startRunTx(ctx context.Context, tx pgx.Tx, it *interpreter.Interpreter, flowID, triggerID string, flow *interpreter.Flow, inputs json.RawMessage, at time.Time, projection bool) error {
 	if tx == nil || it == nil || flow == nil || flow.Name == "" || flow.Version < 1 || triggerID == "" || !json.Valid(inputs) || at.IsZero() {
 		return ErrInvalidRunStart
 	}
@@ -93,7 +163,11 @@ func StartRunTx(ctx context.Context, tx pgx.Tx, it *interpreter.Interpreter, flo
 	}); err != nil {
 		return fmt.Errorf("insert Run: %w", err)
 	}
-	if err := NewApplier(tx).Apply(ctx, transition, 0, at); err != nil {
+	applier := NewApplier(tx)
+	if projection {
+		applier = NewProjectionApplier(tx)
+	}
+	if err := applier.Apply(ctx, transition, 0, at); err != nil {
 		return fmt.Errorf("apply run.started: %w", err)
 	}
 	return nil

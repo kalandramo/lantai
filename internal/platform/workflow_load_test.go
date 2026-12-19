@@ -39,6 +39,7 @@ func TestWorkflowExecutionLoad(t *testing.T) {
 	}
 	residents := loadSetting(t, "LANTAI_LOAD_RUNS", 100000, 10, 1000000)
 	concurrency := loadSetting(t, "LANTAI_LOAD_CONCURRENCY", 32, 1, 128)
+	taskBatch := loadSetting(t, "LANTAI_LOAD_TASK_BATCH", defaultTaskBatch, 1, 100)
 	schedulerReservation := loadSetting(t, "LANTAI_LOAD_SCHEDULER_RESERVATION", 0, 0, 1024)
 	arrivalRate := loadSetting(t, "LANTAI_LOAD_ARRIVAL_RATE", 100, 0, 100000)
 	active, waiting := residents/10, residents-residents/10
@@ -175,6 +176,7 @@ func TestWorkflowExecutionLoad(t *testing.T) {
 	worker, err := NewWorkflowWorkerComponent(WorkflowWorkerConfig{
 		DB: app, Publisher: publisher, Interpreter: it, ResolveFlow: resolve, CapabilityBroker: port,
 		WorkerID: "p0-load-worker", PolicyVersion: "load-worker-policy", Concurrency: concurrency,
+		TaskBatch:            int32(taskBatch),
 		SchedulerReservation: schedulerReservation,
 		OnCycleFailure: func(err error) {
 			cycleErrors.Add(1)
@@ -364,7 +366,7 @@ finished:
 	report := map[string]any{
 		"recorded_at": time.Now().UTC(), "host_os": runtime.GOOS, "host_arch": runtime.GOARCH, "go_version": runtime.Version(), "postgres": pgVersion,
 		"resident_runs": residents, "waiting_runs": waiting, "executable_runs": active, "capability_tasks": 2 * active, "tenants": tenantResults,
-		"worker_concurrency": concurrency, "scheduler_reservation": recordedReservation, "worker_poll_policy": "idle-only", "worker_poll_ms": float64(defaultSchedulerInterval) / float64(time.Millisecond), "pool_max_connections": cfg.MaxConns, "rls_enforced": true,
+		"worker_concurrency": concurrency, "task_batch": taskBatch, "scheduler_reservation": recordedReservation, "worker_poll_policy": "idle-only", "worker_poll_ms": float64(defaultSchedulerInterval) / float64(time.Millisecond), "pool_max_connections": cfg.MaxConns, "rls_enforced": true,
 		"arrival_rate_runs_per_second": arrivalRate, "seed_seconds": seedDuration.Seconds(), "workload_seconds": elapsed.Seconds(), "tasks_per_second": throughput,
 		"queue_delay_p50_ms": loadPercentile(queueDelays, 0.50), "queue_delay_p95_ms": p95, "queue_delay_p99_ms": loadPercentile(queueDelays, 0.99), "queue_delay_max_ms": loadPercentile(queueDelays, 1),
 		"admission_delay_p95_ms": loadPercentile(admission, 0.95), "replayed_runs": active, "replay_seconds": time.Since(replayStarted).Seconds(), "durable_messages": info.State.Msgs,
