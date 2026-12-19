@@ -1,2 +1,6 @@
 .bald/
 /build/
+.dev/
+
+# Prevent raw agent transcripts from entering the repository
+codex-session-*.md
