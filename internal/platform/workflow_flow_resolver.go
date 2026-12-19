@@ -117,10 +117,18 @@ func NewWorkflowFlowResolver(db engine.TransactionSource) engine.FlowResolver {
 }
 
 func compileStoredFlow(definition []byte, name string, version int64) (*interpreter.Flow, error) {
-	return compileStoredFlowWithChecker(definition, name, version, cel.NewLite())
+	return compileStoredFlowAt(definition, name, version, "")
+}
+
+func compileStoredFlowAt(definition []byte, name string, version int64, start string) (*interpreter.Flow, error) {
+	return compileStoredFlowWithCheckerAndStart(definition, name, version, cel.NewLite(), start)
 }
 
 func compileStoredFlowWithChecker(definition []byte, name string, version int64, checker dsl.ExprChecker) (*interpreter.Flow, error) {
+	return compileStoredFlowWithCheckerAndStart(definition, name, version, checker, "")
+}
+
+func compileStoredFlowWithCheckerAndStart(definition []byte, name string, version int64, checker dsl.ExprChecker, start string) (*interpreter.Flow, error) {
 	var flow dsl.Flow
 	if err := json.Unmarshal(definition, &flow); err != nil {
 		return nil, fmt.Errorf("platform: decode stored flow: %w", err)
@@ -135,7 +143,13 @@ func compileStoredFlowWithChecker(definition []byte, name string, version int64,
 			}
 		}
 	}
-	compiled, err := engine.Compile(&flow, version)
+	var compiled *interpreter.Flow
+	var err error
+	if start == "" {
+		compiled, err = engine.Compile(&flow, version)
+	} else {
+		compiled, err = engine.CompileWithStart(&flow, version, start)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("platform: compile stored FlowVersion: %w", err)
 	}

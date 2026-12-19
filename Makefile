@@ -101,5 +101,17 @@ scaffold:
 workflow-execution-load-containers:
 	python3 test/chaos/run_integration.py --suite workflow-load
 
+.PHONY: temporal-workflow-load-containers
+temporal-workflow-load-containers:
+	python3 test/chaos/run_temporal_load.py
+
+.PHONY: mixed-workflow-runtime-containers
+mixed-workflow-runtime-containers:
+	python3 test/chaos/run_mixed_runtime.py
+
+.PHONY: workflow-engine-process-containers
+workflow-engine-process-containers:
+	LANTAI_WORKFLOW_ENGINE_PROCESS=1 python3 test/chaos/run_mixed_runtime.py
+
 workflow-execution-load:
 	$(GO) test -tags=integration,workflow_load ./internal/platform -run '^TestWorkflowExecutionLoad$$' -v -count=1 -timeout=30m

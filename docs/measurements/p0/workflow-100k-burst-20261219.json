@@ -1,0 +1,57 @@
+{
+  "recorded_at": "2026-12-19T01:01:28.673871Z",
+  "host": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4",
+    "logical_cpus": 10,
+    "memory_gib": 16
+  },
+  "workload": {
+    "resident_runs": 100000,
+    "waiting_runs": 90000,
+    "executable_runs": 10000,
+    "capability_tasks": 20000,
+    "arrival_rate_runs_per_second": 0,
+    "worker_concurrency": 64,
+    "task_batch": 100,
+    "scheduler_reservation": 1024,
+    "postgres": "PostgreSQL 16.16",
+    "jetstream": true
+  },
+  "rounds": [
+    {
+      "tasks_per_second": 1415.154671404428,
+      "queue_delay_p95_ms": 757.544,
+      "admission_delay_p95_ms": 7615.301709,
+      "correctness_passed": true,
+      "worker_errors": 0
+    },
+    {
+      "tasks_per_second": 1661.404071248148,
+      "queue_delay_p95_ms": 439.304,
+      "admission_delay_p95_ms": 8315.961916,
+      "correctness_passed": true,
+      "worker_errors": 0
+    },
+    {
+      "tasks_per_second": 1644.5124178217225,
+      "queue_delay_p95_ms": 370.185,
+      "admission_delay_p95_ms": 8404.134083,
+      "correctness_passed": true,
+      "worker_errors": 0
+    }
+  ],
+  "median": {
+    "tasks_per_second": 1644.5124178217225,
+    "queue_delay_p95_ms": 439.304,
+    "admission_delay_p95_ms": 8315.961916
+  },
+  "targets": {
+    "tasks_per_second": 3000,
+    "queue_delay_p95_ms": 200,
+    "throughput_passed": false,
+    "latency_passed": false
+  },
+  "conclusion": "三轮正确性均通过，但 PostgreSQL 工作流热路径仍未达到容量门槛；按 A1 G2 裁决继续采用 Temporal 执行后端。"
+}

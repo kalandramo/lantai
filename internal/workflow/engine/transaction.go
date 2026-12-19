@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,7 +53,7 @@ func ApplyProjectionTransition(ctx context.Context, db TransactionSource, tr int
 			return err
 		}
 		if persisted.Seq == tr.State.Seq {
-			if reflect.DeepEqual(persisted, tr.State) {
+			if sameRunState(persisted, tr.State) {
 				return nil
 			}
 			return fmt.Errorf("%w: persisted event sequence %d has a different state", ErrConcurrentUpdate, persisted.Seq)

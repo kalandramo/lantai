@@ -89,7 +89,7 @@ func temporalStartRequest(t *testing.T, runID string) port.StartRequest {
 		RunID: port.RunID(runID), FlowID: "44444444-4444-4444-8444-444444444444",
 		FlowName: "demo", FlowVersion: 1, TriggerID: "trigger-1",
 		Definition: json.RawMessage([]byte("{\"apiVersion\":\"lantai/v1\",\"kind\":\"Flow\",\"metadata\":{\"name\":\"demo\"},\"nodes\":[{\"id\":\"end\",\"type\":\"end\"}]}")),
-		Inputs:     json.RawMessage([]byte("{}")), ExecutionContext: snapshot,
+		Inputs:     json.RawMessage([]byte("{}")), ExecutionContext: snapshot, OccurredAt: time.Unix(1700000000, 0).UTC(),
 	}
 }
 
@@ -108,6 +108,10 @@ func TestTemporalWorkflowBackendControlSurface(t *testing.T) {
 	}
 	if client.executeCalls != 1 || client.lastStart.ID != temporalWorkflowID("11111111-1111-4111-8111-111111111111", port.RunID(runID)) || client.lastStart.TaskQueue != "lantai-test" || client.lastWorkflow != lantaiRunWorkflowType || len(client.lastArgs) != 1 {
 		t.Fatalf("unexpected ExecuteWorkflow call: %+v", client)
+	}
+	startedRequest, ok := client.lastArgs[0].(port.StartRequest)
+	if !ok || !startedRequest.OccurredAt.Equal(time.Unix(1700000000, 0).UTC()) {
+		t.Fatalf("Temporal StartRequest timestamp was not preserved: %#v", client.lastArgs[0])
 	}
 
 	occurredAt := time.Now().UTC()

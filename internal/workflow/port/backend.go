@@ -3,10 +3,31 @@ package port
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
 type RunID string
+
+// ExecutionBackend identifies the durable executor that owns a Run for its
+// entire lifetime.
+type ExecutionBackend string
+
+const (
+	ExecutionBackendPostgres ExecutionBackend = "postgres"
+	ExecutionBackendTemporal ExecutionBackend = "temporal"
+)
+
+func ResolveExecutionBackend(raw string, fallback ExecutionBackend) (ExecutionBackend, error) {
+	if raw == "" {
+		raw = string(fallback)
+	}
+	backend := ExecutionBackend(raw)
+	if backend != ExecutionBackendPostgres && backend != ExecutionBackendTemporal {
+		return "", fmt.Errorf("workflow: unsupported execution backend %q", raw)
+	}
+	return backend, nil
+}
 
 // StartRequest carries the immutable definition and execution snapshot needed
 // to start a pinned Run. Tenant and workspace identity are carried in ctx.
@@ -15,10 +36,13 @@ type StartRequest struct {
 	FlowID           string          `json:"flow_id"`
 	FlowName         string          `json:"flow_name"`
 	FlowVersion      int64           `json:"flow_version"`
+	StartNode        string          `json:"start_node"`
 	TriggerID        string          `json:"trigger_id"`
 	Definition       json.RawMessage `json:"definition"`
 	Inputs           json.RawMessage `json:"inputs"`
 	ExecutionContext json.RawMessage `json:"execution_context"`
+	ExecutionBackend string          `json:"execution_backend,omitempty"`
+	OccurredAt       time.Time       `json:"occurred_at"`
 }
 
 // Signal is a durable message delivered to a Run. SignalID and DedupKey retain

@@ -29,18 +29,20 @@ func customOptions(role string) []app.Option {
 	if role == "workflow-engine" {
 		// 本角色有 gRPC 面：拦截器链按契约段构造（newGRPCChain）。
 		triggerService := platform.NewDeferredChannelTriggerService()
+		capabilityBroker := platform.NewWorkflowAcceptanceBrokerFromEnvironment()
 		return []app.Option{
 			// The local development environment deliberately shares tenant, workspace,
 			// and Feishu identity settings across role processes. Keep those business
 			// sections declared here so Bald's env-layer strict contract does not reject
 			// valid settings before the worker can start.
-			app.StrictContract("db", "feishu", "internal", "nats", "tenant", "workspace"),
+			app.StrictContract("db", "feishu", "internal", "nats", "tenant", "temporal", "workspace"),
 			api.WithGRPCOptionsContract(newGRPCChain),
 			app.WithGRPC(func(server *grpc.Server) {
 				triggerv1.RegisterWorkflowTriggerServiceServer(server, triggerService)
 			}),
 			mech.Components(platform.NewWorkflowRuntimeComponent(platform.WorkflowRuntimeConfig{
-				TriggerService: triggerService,
+				TriggerService:   triggerService,
+				CapabilityBroker: capabilityBroker,
 				OnCycleFailure: func(err error) {
 					baldlog.Error(context.Background(), "workflow worker cycle failed", "error", err)
 				},

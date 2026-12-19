@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kalandramo/lantai/internal/execctx"
+	"github.com/kalandramo/lantai/internal/workflow/engine"
 	"github.com/kalandramo/lantai/internal/workflow/port"
 	"go.temporal.io/api/enums/v1"
 	temporalclient "go.temporal.io/sdk/client"
@@ -30,18 +32,28 @@ type temporalCancelRequest struct {
 type TemporalWorkflowBackend struct {
 	client    temporalclient.Client
 	taskQueue string
+	db        engine.TransactionSource
 }
 
-func NewTemporalWorkflowBackend(client temporalclient.Client, taskQueue string) (*TemporalWorkflowBackend, error) {
+func NewTemporalWorkflowBackend(client temporalclient.Client, taskQueue string, db ...engine.TransactionSource) (*TemporalWorkflowBackend, error) {
 	if client == nil || taskQueue == "" {
 		return nil, errors.New("platform: Temporal client and task queue are required")
 	}
-	return &TemporalWorkflowBackend{client: client, taskQueue: taskQueue}, nil
+	var source engine.TransactionSource
+	if len(db) > 0 {
+		source = db[0]
+	}
+	return &TemporalWorkflowBackend{client: client, taskQueue: taskQueue, db: source}, nil
 }
 
 var _ port.Backend = (*TemporalWorkflowBackend)(nil)
 
 func (b *TemporalWorkflowBackend) Start(ctx context.Context, req port.StartRequest) (port.RunID, error) {
+	backend, err := port.ResolveExecutionBackend(req.ExecutionBackend, port.ExecutionBackendTemporal)
+	if err != nil || backend != port.ExecutionBackendTemporal {
+		return "", fmt.Errorf("platform: Temporal backend cannot own %q", req.ExecutionBackend)
+	}
+	req.ExecutionBackend = string(backend)
 	ec, err := runScope(ctx, req.RunID)
 	if err != nil {
 		return "", err
@@ -49,6 +61,9 @@ func (b *TemporalWorkflowBackend) Start(ctx context.Context, req port.StartReque
 	if req.FlowID == "" || req.FlowName == "" || req.FlowVersion < 1 || req.TriggerID == "" ||
 		!json.Valid(req.Definition) || !json.Valid(req.Inputs) || !json.Valid(req.ExecutionContext) || len(req.ExecutionContext) == 0 {
 		return "", errors.New("platform: invalid Temporal workflow start request")
+	}
+	if req.OccurredAt.IsZero() {
+		req.OccurredAt = time.Now().UTC()
 	}
 	if _, err := uuid.Parse(req.FlowID); err != nil {
 		return "", fmt.Errorf("platform: invalid flow id: %w", err)
@@ -60,6 +75,11 @@ func (b *TemporalWorkflowBackend) Start(ctx context.Context, req port.StartReque
 	snapshot, err := execctx.FromContext(snapshotCtx)
 	if err != nil || snapshot.TenantID != ec.TenantID || snapshot.WorkspaceID != ec.WorkspaceID || snapshot.RunID != string(req.RunID) {
 		return "", fmt.Errorf("platform: Temporal Run context does not match control request: %w", execctx.ErrIncompleteContext)
+	}
+	if b.db != nil {
+		if err := engine.EnsureRunBackend(ctx, b.db, string(req.RunID), string(backend)); err != nil {
+			return "", err
+		}
 	}
 	workflowID := temporalWorkflowID(ec.TenantID, req.RunID)
 	_, err = b.client.ExecuteWorkflow(ctx, temporalclient.StartWorkflowOptions{

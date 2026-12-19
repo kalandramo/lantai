@@ -58,6 +58,19 @@ Claim 原语基准不含共享租户调度、解释器、FlowVersion 解析、�
 
 这组诊断说明当前本机运行环境接近 CPU 上限，吞吐和 P95 会受主机负载影响；采样只有三轮且延迟波动明显，所以不作为稳定容量结论，也不能将差距单独归因于硬件或代码。Go worker 在宿主机、数据库和 JetStream 在虚拟机的拓扑也不等同于目标 Linux 部署。目标环境规格确定后，需按相同数据量、语义和并发参数复测，并另采集 CPU、内存、磁盘和数据库等待指标。结构化原始数据见 [workflow-hardware-assessment.json](measurements/p0/workflow-hardware-assessment.json)。
 
+## 2026-12-19 固定配置突发复测
+
+退出常驻兰台 PostgreSQL 容器后，使用一次性 PG16 + JetStream 容器重新测量三轮。配置为 LANTAI_LOAD_ARRIVAL_RATE=0、LANTAI_LOAD_CONCURRENCY=64、LANTAI_LOAD_TASK_BATCH=100、LANTAI_LOAD_SCHEDULER_RESERVATION=1024。每轮仍创建 100,000 个 Run，其中 90,000 个等待信号、10,000 个执行双能力节点。
+
+| 轮次 | 吞吐 | 调度 P95 | Admission P95 | 正确性 | Worker 错误 |
+|---|---:|---:|---:|---|---:|
+| 1 | 1,415.2 tasks/s | 757.544ms | 7,615.302ms | 通过 | 0 |
+| 2 | 1,661.4 tasks/s | 439.304ms | 8,315.962ms | 通过 | 0 |
+| 3 | 1,644.5 tasks/s | 370.185ms | 8,404.134ms | 通过 | 0 |
+| 中位数 | **1,644.5 tasks/s** | **439.304ms** | **8,315.962ms** | **通过** | **0** |
+
+三轮的 10,000 个执行 Run 均成功完成，回放一致性通过，临时容器在每轮结束后删除。吞吐门槛 3,000 tasks/s 与调度 P95 200ms 均未达到。本轮固定配置原始数据见 [workflow-100k-burst-20261219.json](measurements/p0/workflow-100k-burst-20261219.json)。
+
 
 ## 调度器迭代记录（2026-12-16）
 

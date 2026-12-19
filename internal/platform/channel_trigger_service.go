@@ -19,6 +19,7 @@ import (
 	"github.com/kalandramo/lantai/internal/workflow/dsl"
 	"github.com/kalandramo/lantai/internal/workflow/engine"
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
+	"github.com/kalandramo/lantai/internal/workflow/port"
 	"github.com/kalandramo/lantai/pkg/cel"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -35,10 +36,11 @@ type ChannelTriggerService struct {
 	auth        *InternalRPCAuth
 	evaluator   *cel.Runtime
 	interpreter *interpreter.Interpreter
+	backend     port.Backend
 	now         func() time.Time
 }
 
-func NewChannelTriggerService(db *pgxpool.Pool, auth *InternalRPCAuth) (*ChannelTriggerService, error) {
+func NewChannelTriggerService(db *pgxpool.Pool, auth *InternalRPCAuth, backends ...port.Backend) (*ChannelTriggerService, error) {
 	if db == nil || auth == nil {
 		return nil, errors.New("platform: Trigger database and internal RPC auth are required")
 	}
@@ -47,7 +49,17 @@ func NewChannelTriggerService(db *pgxpool.Pool, auth *InternalRPCAuth) (*Channel
 		return nil, err
 	}
 	it := interpreter.New(workflowEvaluator{runtime: evaluator})
-	return &ChannelTriggerService{db: db, auth: auth, evaluator: evaluator, interpreter: it, now: time.Now}, nil
+	var backend port.Backend
+	if len(backends) > 0 {
+		backend = backends[0]
+	}
+	if backend == nil {
+		backend, err = NewPostgresWorkflowBackend(db)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &ChannelTriggerService{db: db, auth: auth, evaluator: evaluator, interpreter: it, backend: backend, now: time.Now}, nil
 }
 
 var _ triggerv1.WorkflowTriggerServiceServer = (*ChannelTriggerService)(nil)
@@ -139,7 +151,20 @@ func (s *ChannelTriggerService) TriggerChannelEvent(ctx context.Context, req *tr
 			if err != nil {
 				return err
 			}
-			if err := engine.StartRunTx(runCtx, tx, s.interpreter, target.flowID, target.triggerID, target.flow, inputs, at); err != nil {
+			executionContext, err := execctx.MarshalRunSnapshot(runCtx)
+			if err != nil {
+				return fmt.Errorf("marshal channel Run context: %w", err)
+			}
+			request := port.StartRequest{
+				RunID: port.RunID(runID), FlowID: target.flowID, FlowName: target.flow.Name,
+				FlowVersion: target.flow.Version, StartNode: target.flow.Start, TriggerID: target.triggerID,
+				Definition: target.definition, Inputs: inputs, ExecutionContext: executionContext, ExecutionBackend: target.executionBackend, OccurredAt: at,
+			}
+			if transactional, ok := s.backend.(transactionalWorkflowBackend); ok {
+				if _, err := transactional.startTx(runCtx, tx, request); err != nil {
+					return fmt.Errorf("start channel Run: %w", err)
+				}
+			} else if _, err := s.backend.Start(runCtx, request); err != nil {
 				return fmt.Errorf("start channel Run: %w", err)
 			}
 			runIDs = append(runIDs, runID)
@@ -199,12 +224,12 @@ func NewDeferredChannelTriggerService() *DeferredChannelTriggerService {
 	return &DeferredChannelTriggerService{}
 }
 
-func (d *DeferredChannelTriggerService) Set(db *pgxpool.Pool, auth *InternalRPCAuth) error {
+func (d *DeferredChannelTriggerService) Set(db *pgxpool.Pool, auth *InternalRPCAuth, backends ...port.Backend) error {
 	if db == nil || auth == nil {
 		d.service.Store(nil)
 		return nil
 	}
-	service, err := NewChannelTriggerService(db, auth)
+	service, err := NewChannelTriggerService(db, auth, backends...)
 	if err != nil {
 		return err
 	}
@@ -221,9 +246,11 @@ func (d *DeferredChannelTriggerService) TriggerChannelEvent(ctx context.Context,
 }
 
 type channelTriggerTarget struct {
-	triggerID string
-	flowID    string
-	flow      *interpreter.Flow
+	triggerID        string
+	flowID           string
+	flow             *interpreter.Flow
+	definition       json.RawMessage
+	executionBackend string
 }
 
 func (s *ChannelTriggerService) matchingTargets(ctx context.Context, tx pgx.Tx, channel string, triggerData map[string]any) ([]channelTriggerTarget, error) {
@@ -231,7 +258,7 @@ func (s *ChannelTriggerService) matchingTargets(ctx context.Context, tx pgx.Tx, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, "SELECT t.trigger_id::text,t.flow_id::text,t.flow_version,f.name,fv.definition FROM cp.triggers AS t JOIN cp.apps AS a ON a.tenant_id=t.tenant_id AND a.app_id=t.app_id JOIN cp.flows AS f ON f.tenant_id=t.tenant_id AND f.flow_id=t.flow_id AND f.workspace_id=a.workspace_id JOIN cp.flow_versions AS fv ON fv.tenant_id=t.tenant_id AND fv.flow_id=t.flow_id AND fv.version=t.flow_version WHERE t.tenant_id=$1::uuid AND a.workspace_id=$2::uuid AND t.type='channel.message' AND t.enabled=true ORDER BY t.trigger_id", ec.TenantID, ec.WorkspaceID)
+	rows, err := tx.Query(ctx, "SELECT t.trigger_id::text,t.flow_id::text,t.flow_version,f.name,fv.definition,t.config FROM cp.triggers AS t JOIN cp.apps AS a ON a.tenant_id=t.tenant_id AND a.app_id=t.app_id JOIN cp.flows AS f ON f.tenant_id=t.tenant_id AND f.flow_id=t.flow_id AND f.workspace_id=a.workspace_id JOIN cp.flow_versions AS fv ON fv.tenant_id=t.tenant_id AND fv.flow_id=t.flow_id AND fv.version=t.flow_version WHERE t.tenant_id=$1::uuid AND a.workspace_id=$2::uuid AND t.type='channel.message' AND t.enabled=true ORDER BY t.trigger_id", ec.TenantID, ec.WorkspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("load channel Triggers: %w", err)
 	}
@@ -239,11 +266,12 @@ func (s *ChannelTriggerService) matchingTargets(ctx context.Context, tx pgx.Tx, 
 		triggerID, flowID, name string
 		version                 int64
 		definition              []byte
+		config                  []byte
 	}
 	var candidates []rowData
 	for rows.Next() {
 		var item rowData
-		if err := rows.Scan(&item.triggerID, &item.flowID, &item.version, &item.name, &item.definition); err != nil {
+		if err := rows.Scan(&item.triggerID, &item.flowID, &item.version, &item.name, &item.definition, &item.config); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -256,6 +284,19 @@ func (s *ChannelTriggerService) matchingTargets(ctx context.Context, tx pgx.Tx, 
 	rows.Close()
 	targets := make([]channelTriggerTarget, 0, len(candidates))
 	for _, candidate := range candidates {
+		var triggerConfig struct {
+			ExecutionBackend string `json:"execution_backend"`
+		}
+		if len(candidate.config) > 0 && string(candidate.config) != "null" {
+			if err := json.Unmarshal(candidate.config, &triggerConfig); err != nil {
+				return nil, fmt.Errorf("decode Trigger config %s: %w", candidate.triggerID, err)
+			}
+			if triggerConfig.ExecutionBackend != "" {
+				if _, err := port.ResolveExecutionBackend(triggerConfig.ExecutionBackend, port.ExecutionBackendPostgres); err != nil {
+					return nil, fmt.Errorf("trigger %s: %w", candidate.triggerID, err)
+				}
+			}
+		}
 		var definition dsl.Flow
 		if err := json.Unmarshal(candidate.definition, &definition); err != nil {
 			return nil, fmt.Errorf("decode FlowVersion %s: %w", candidate.flowID, err)
@@ -297,7 +338,7 @@ func (s *ChannelTriggerService) matchingTargets(ctx context.Context, tx pgx.Tx, 
 			if err != nil {
 				return nil, fmt.Errorf("compile channel Trigger %s: %w", flowTrigger.ID, err)
 			}
-			targets = append(targets, channelTriggerTarget{triggerID: candidate.triggerID, flowID: candidate.flowID, flow: compiled})
+			targets = append(targets, channelTriggerTarget{triggerID: candidate.triggerID, flowID: candidate.flowID, flow: compiled, definition: json.RawMessage(bytes.Clone(candidate.definition)), executionBackend: triggerConfig.ExecutionBackend})
 			break
 		}
 	}

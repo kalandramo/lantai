@@ -12,7 +12,7 @@ func TestCustomOptionsDeclareAllSharedRuntimeConfigSections(t *testing.T) {
 		role     string
 		sections []string
 	}{
-		{string(RoleWorkflowEngine), []string{"db", "feishu", "internal", "nats", "tenant", "workspace"}},
+		{string(RoleWorkflowEngine), []string{"db", "feishu", "internal", "nats", "tenant", "temporal", "workspace"}},
 		{string(RoleChannelGateway), []string{"channel", "db", "deno", "feishu", "internal", "tenant", "workspace"}},
 		{string(RoleEgressProxy), []string{"db", "egress", "feishu", "internal", "tenant", "workspace"}},
 	}

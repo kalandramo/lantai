@@ -106,3 +106,15 @@ func TestWorkflowRuntimeRequiresDatabaseAndNATSSettings(t *testing.T) {
 		t.Fatal("runtime without database and NATS settings must fail")
 	}
 }
+
+func TestWorkflowRuntimeRequiresCapabilityBrokerForTemporal(t *testing.T) {
+	t.Setenv("LANTAI_DB_DSN", "postgres://unused")
+	t.Setenv("LANTAI_NATS_URL", "nats://unused")
+	component := NewWorkflowRuntimeComponent(WorkflowRuntimeConfig{
+		TemporalHostPort: "127.0.0.1:7233",
+		TriggerService:   NewDeferredChannelTriggerService(),
+	})
+	if err := component.Start(context.Background()); err == nil || err.Error() != "platform: Temporal runtime requires a capability Broker" {
+		t.Fatalf("Temporal without Broker must fail closed, got %v", err)
+	}
+}

@@ -1,0 +1,31 @@
+{
+  "recorded_at": "2026-12-19T13:20:10Z",
+  "postgres_worker_baseline": {
+    "resident_runs": 10000,
+    "active_runs": 1000,
+    "tasks_per_second": 1095.1843675008636,
+    "workload_seconds": 1.8261765410000002,
+    "queue_delay_p95_ms": 441.703,
+    "correctness_passed": true
+  },
+  "temporal_postgresql_backend": {
+    "active_runs": 1000,
+    "tasks_per_second": 28.154503940383993,
+    "workflow_starts_per_second": 416.22810237688924,
+    "drain_seconds": 71.036591667,
+    "dedicated_temporal_postgres": true,
+    "correctness_passed": true
+  },
+  "temporal_sqlite_dev_reference": {
+    "active_runs": 1000,
+    "tasks_per_second": 121.58022591154786,
+    "drain_seconds": 16.450043459
+  },
+  "comparison": {
+    "postgres_worker_to_temporal_postgresql_ratio": 38.89908235712025,
+    "temporal_postgresql_throughput_percent_of_pg_worker": 2.570754730971066,
+    "temporal_postgresql_slower_percent": 97.42924526902893,
+    "postgresql_backend_vs_sqlite_dev_throughput_ratio": 4.3183224314301185,
+    "scope": "Directional end-to-end comparison. PostgreSQL Worker excludes fixture seeding and counts two capability tasks per active run. Temporal includes workflow start plus projection, capability, event and outbox activities. Temporal backend uses a dedicated PG16 container."
+  }
+}

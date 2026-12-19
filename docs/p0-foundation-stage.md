@@ -1,22 +1,28 @@
 # P0 底座与事务验收阶段
 
-日期：2026-12-18。基线：cdf573c。依据：A1 总设计、B1 P0.0 至 P0.10、B2 G1、C15 与已接受的 CR-09 至 CR-30。下文按日期追加证据，早期状态以最新验收记录为准。
+日期：2026-12-19。基线：6c457a3。依据：A1 总设计、B1 P0.0 至 P0.10、B2 G1、C15 与已接受的 CR-09 至 CR-30。下文按日期追加证据，早期状态以最新验收记录为准。
 
-## 当前验收快照（2026-12-18，优先于下方历史记录）
+## 当前验收快照（2026-12-19，优先于下方历史记录）
 
 | 范围 | 已有证据 | 剩余验收 |
 |---|---|---|
 | P0.0–P0.4 | bald 服务装配、DSL/解释器、PG16 事务和租约、timer/signal/outbox、任务执行器进程崩溃接管；workflow-engine 已完成真实 Bald 进程启动、gRPC health、worker runtime component 启动和 SIGTERM 退出验收 | P0.3 的 3000 tasks/s 尚未达到；多进程 worker 故障接管仍缺 |
 | P0.5 | 100k Run 完整 worker 负载：90k 等待、10k 双能力节点；20k 次调用无重复、10k durable 消息；全部执行 Run 的哈希链与完整快照回放一致 | 受控 100 Run/s 的 P95=64.778ms；最新突发 1169.1 tasks/s、P95=3.957s 未达标（预留批次 256）；受控 100 Run/s 下 P95=81.651ms 不代表容量通过；更大 reservation 收益有限，已按 A1 G2 后备路线裁决 Temporal |
-| P0.6 | Manager 默认 DenyAll、可信扫描检查、OCI/gVisor 后端与真实 runsc OCI lifecycle；cgroup memory/CPU/PIDs 实际效果；单次使用预热池、双层容量上限和按租户空闲回收；真实 Deno 2.9.3 常驻 Host + 每调用新 Worker 的 gVisor 验收：warm checkout + Worker 约 54ms，冷启动约 512ms；新增 bald 生命周期组件按租户上下文定时 Reap | sandbox-manager 对外 gRPC/proto 契约与 appspec 角色装配、更大规模隔离压力 |
+| P0.6 | Manager 默认 DenyAll、可信扫描检查、OCI/gVisor 后端与真实 runsc OCI lifecycle；cgroup memory/CPU/PIDs 实际效果；单次使用预热池、双层容量上限和按租户空闲回收；真实 Deno 2.9.3 常驻 Host + 每调用新 Worker 的 gVisor 验收；新增 bald 生命周期组件按租户上下文定时 Reap；CubeSandbox Go SDK 控制面裸调用；最终模板 `tpl-9e3a91e4243e411cadf96e8f` 已完成实例创建、租户文件与插件上传、Host readiness、CubeProxy gRPC Health/Invoke 和销毁闭环，默认无公网，API key 保持可选 | sandbox-manager 对外 gRPC/proto 契约与 appspec 角色装配、更大规模隔离压力、生产出站代理和生产网络联调 |
 | P0.7 | Deno 宿主、TS SDK 与 Code Node；真实 Go gRPC 客户端验证权限、上下文精度、超时、Drain、停机 | 本机原型通过，T2 内核隔离依赖 P0.6 |
 | P0.8 | Egress Proxy 原型、本地 HTTPS 转发、完整特殊地址阻断矩阵、host 签名短期 bearer 授权器及 bald 独立服务装配骨架；egress-proxy 角色已通过 Bald doctor，组件按 fail-closed 生命周期挂载 CONNECT handler | 动态证书/策略 broker、生产密钥与沙箱网络接线 |
 | P0.9 | TS 飞书 Webhook 与本地长连接共用消息标准化；Webhook 和长连接 Host 均由 bald Component 管理，并送入内部 gRPC ingress；事务持久化与 outbox 到 P0 PostgreSQL Workflow 原型原子幂等；PG16 + JetStream 已证明持久化、重投、身份映射、Run 幂等、事务回滚、租户/工作区隔离、租约 fencing，以及 channel-gateway 进程崩溃后的 outbox 接管与 Trigger 去重；21 项 Deno 契约测试、真实 Deno→Go Webhook HTTP/gRPC 集成、adapter 子进程崩溃重启和卡片回调映射通过；卡片一次性令牌消费、Signal 转 `task.completed`、人工任务关闭与 SLA 竞态已实现并通过 PG16 集成；异步文件下载任务、文件多附件闸门、永久失败降级、S3 对象引用、Bald S3 本机兼容端点和 payload 脱敏也通过集成/单测；真实飞书私聊事件已完成长连接→Go ingress→持久化 accepted→outbox→workflow Trigger RPC，并用本地无副作用 Flow/Trigger 验证创建并成功完成 Run | 生产 S3/Vault 联调、生产 Flow/Trigger 与卡片发布端的动作令牌注入。此 PG Trigger 路径是 P0 原型，不代表 D4/D5 的生产 Temporal 路径 |
-| P0.10 | PG 后端未达性能门槛；依据 A1 后备路线裁决采用 Temporal，D4/D5 与决策日志已更新；当前宿主环境已验证 gVisor 的 memory/CPU/PIDs cgroup 效果，egress proxy 完整特殊地址阻断矩阵也已通过 | Temporal control adapter 与投影幂等基础已落地；Workflow/Activity worker 注册、部署恢复与生产切换仍列入 P1 |
+| P0.10 | PG 后端未达性能门槛；依据 A1 后备路线裁决采用 Temporal，D4/D5 与决策日志已更新；当前宿主环境已验证 gVisor 的 memory/CPU/PIDs cgroup 效果，egress proxy 完整特殊地址阻断矩阵也已通过；Workflow/Activity worker 已纳入 workflow-runtime 的 Bald 生命周期，Temporal-only 配置具备启动与停机接线；Channel Trigger 已切到 Workflow Port | Temporal 生产启用仍要求真实 capability Broker、部署恢复演练和 PostgreSQL 投影一致性门禁；默认仍保持 PG 适配器路径，避免未配置 Temporal 时改变开发环境行为 |
 
 本轮常规门禁与独立 PG16 + JetStream 集成、Deno 验收通过；当前结构、依赖、租户隔离检查、lint、build 与全仓 race 也再次通过。完整 100k worker 负载正确性通过，但性能断言仍失败。capability-lint 为 4 个有效 Manifest、0 错误，保留不可逆能力已要求审批的警告。临时集成容器均已删除。上述通过不覆盖突发容量失败和未交付项。
 
 2026-12-19 P1-A/B 基础接线：新增 internal/workflow/port.Backend 作为 API、Channel、Agent 到执行后端的唯一控制边界；Temporal adapter 已实现 Start/Signal/Cancel/Query 的租户与 Run 作用域校验，取消通过 Workflow signal 进入解释器事件链；PG 投影增加可重试的 Start/Transition 幂等入口，持久命令支持稳定序列化往返。该批次只完成控制面与投影基础，不宣称 Temporal Workflow/Activity worker、部署恢复或生产切换已完成。
+
+2026-12-19 P1-A/B 幂等复验：PG16 + JetStream `make test-containers` 通过。修复 PostgreSQL `jsonb` 往返对空 map、RawMessage 空白和键顺序的规范化差异，Temporal StartProjection 与 ApplyProjectionTransition 重试现在按 JSON 语义校验，并返回确定性的解释器状态；Run 启动和 transition 重试集成用例、租户隔离、任务/定时器/信号/outbox 事务用例在 race 模式下通过。
+
+2026-12-19 P0 性能固定配置复测：在释放常驻 OrbStack/PG 进程后，按 concurrency=64、task batch=100、scheduler reservation=1024 对 100k Run 突发负载连跑三轮。吞吐分别为 1,415.2、1,661.4、1,644.5 tasks/s，调度 P95 分别为 757.544ms、439.304ms、370.185ms；中位数 1,644.5 tasks/s / 439.304ms。三轮 correctness、回放和 worker 错误检查均通过，但 3,000 tasks/s / 200ms 门槛仍失败。原始数据见 docs/measurements/p0/workflow-100k-burst-20261219.json；继续按 A1 G2 走 Temporal 执行后端。
+
+2026-12-19 P1-A/B worker 生命周期与 Workflow Port 接线：workflow-runtime 增加可选 Temporal 客户端、Namespace、Task Queue 配置；Temporal-only 配置会跳过 PG worker。Channel Trigger 通过 `port.Backend` 启动 Run，PG 适配器在触发收据事务内提交 Run，Temporal 适配器由 Workflow/Activity 完成 PG 投影。Temporal Workflow 在每次投影后调用受租户上下文约束的 outbox Activity，由 JetStream publisher 完成稳定 ID 发布并标记 `wf.outbox.published_at`。启动失败使用独立清理上下文回收已构造的 worker；Activity 从 Temporal activity context 恢复 Run context，Broker、数据库事务、outbox 发布和停机传播取消信号。停机超时会保留数据库/客户端资源直到 Temporal worker 的异步 Stop 完成，避免仍运行的 Activity 访问已关闭资源。Temporal 路径仍要求已装配 capability.Broker；Workflow 对 SignalID/DedupKey 做确定性去重，避免重试信号重复推进解释器。生产恢复演练与部署门禁仍未完成。
 
 2026-12-18 CR-30 文件链路验收：worker 按租户领取下载任务、校验大小与 SHA-256、租约 fencing 后写入平台对象引用；所有附件到成功/永久失败终态后才开放 Trigger outbox。新增 Bald S3 兼容客户端本机 HTTP 端点上传测试（未知长度不可 seek 输入），限定非 TLS 端点只能是 loopback；HTTPS 保持直接流式上传。资源下载器覆盖未知长度 Feishu 响应及传输错误脱敏。全仓 race、lint、build、结构、依赖、租户隔离、Capability 与 Bald 生成门禁通过。真实飞书/S3/Vault 服务仍待部署联调。
 
@@ -209,3 +215,10 @@ P0-CR-13 已按 A1 裁决并实现：`wf.runs.execution_context` 保存不可变
 2026-12-16 P0.9 运行时装配增量：channel-gateway 已成为 appspec/bald 独立角色，启动时装配持久化 ingress、连接 workflow-engine Trigger RPC 并自动运行 outbox 投递循环；loopback 明文与远端 TLS 选路有单测。Node 长连接/Webhook Host 到 gRPC 的生产接线、进程重启接管验收、文件下载与真实飞书应用联调仍待完成。A1 要求卡片回调携带一次性签名令牌，但当前 CardAction proto 未定义令牌字段或消费流程；在按 A5 补齐契约前，不能安全将卡片回调转为 Signal。
 
 2026-12-17 P0-CR-29 后续验收：PG16 + JetStream `make test-containers` 通过。channel-gateway 进程崩溃测试确认首个进程在 Trigger 事务提交后被杀，替代进程重领 outbox 并复用同一 Run receipt，最终只持久化一个 Run。测试还暴露了后台 worker 从 Bald `Component.Start` 钩子 context 派生生命周期 context 的问题，现改为独立 context 并由 `Dispose` 取消；该语义在 Bald v0.82.2 与 v0.83.0 间未变化，因此按 Lantai 生命周期使用问题修复，没有向 Bald 提交缺陷 issue。全仓 race、lint、结构/依赖/租户隔离、capability 检查和 Bald 生成物校验通过。P0.9 仍缺真实飞书联调、文件下载和卡片一次性令牌 Signal；channel-gateway 的 PostgreSQL Trigger 路径仅是 P0 原型，生产 Temporal 接入属于 P1。
+
+2026-12-19 P1 混合执行路由：增加 `LANTAI_WORKFLOW_BACKEND=mixed`，同一 workflow-runtime 可同时启动 PG Worker 与 Temporal Worker。Run 创建时通过 `StartRequest.execution_backend` 或 Trigger `config.execution_backend` 固定执行后端，绑定写入租户隔离的 `wf.run_backends`；后续 Signal/Cancel/Query 使用该绑定，未绑定的历史 Run 兼容为 PostgreSQL。短流程可继续走 PG，高等待/外部回调流程可单独选择 Temporal；单个 Run 生命周期内不允许切换后端。
+
+
+2026-12-19 P1 混合运行验收：在一次性 PG16、JetStream、Temporal PostgreSQL 和 Temporal 容器中，单个测试进程同时启动 PG Worker 与 Temporal Worker；一条 PG Run 和一条 Temporal Run 均成功完成，wf.run_backends 绑定及 Query 路由正确。两条等待中的 Run 在同时停止并重启两套 Worker 后均恢复完成，证明 PG timer 与 Temporal 历史均可接管。100 个交替路由 Run（PG 50、Temporal 50）端到端排空 5.761s，启动 136.08 Run/s，单能力转移口径 17.36 tasks/s；报告见 docs/measurements/p0/mixed-workflow-runtime-100-20261219.json。该混合吞吐用于部署形态参考，不能替代单后端容量上限测试。
+
+2026-12-20 P1 混合运行真实进程验收：新增 `workflow_engine_process` 集成测试和 `workflow-engine-process-containers` 入口，实际编译并由 `appspec.json`/Bald 启动 `lantai-workflow-engine`。测试通过签名 Trigger gRPC 为同一事件创建 PostgreSQL 与 Temporal 两条 Run，重复事件返回同一组 Run，`wf.run_backends` 各绑定一次；在两条等待中的 Run 期间停止并重启完整 workflow-engine 进程后，两条 Run 均恢复到 `Succeeded`。由于当前仓库还没有生产 Capability Broker 的完整 bootstrap 装配，验收显式使用 `WORKFLOW_ENGINE_ACCEPTANCE_BROKER=unavailable`，能力调用仍保持 fail-closed；默认环境不提供该开关时 Temporal/mixed 启动继续拒绝缺失 Broker。全仓 race、lint、结构/依赖/租户隔离、Capability 门禁和 Bald 生成校验通过。
