@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "node_id", "iteration_key", "attempt", "kind", "timer_id"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "node_id": { "type": "string" },
+    "iteration_key": { "type": "string" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "kind": { "enum": ["retry", "wait", "sla_due", "sla_escalate"] },
+    "timer_id": { "type": "string" }
+  }
+}

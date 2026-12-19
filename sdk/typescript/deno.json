@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "lib": [
+      "deno.window",
+      "deno.unstable"
+    ]
+  },
+  "imports": {
+    "@grpc/grpc-js": "npm:@grpc/grpc-js@1.14.3",
+    "@grpc/proto-loader": "npm:@grpc/proto-loader@0.8.0",
+    "@larksuiteoapi/node-sdk": "npm:@larksuiteoapi/node-sdk@1.78.0",
+    "zod": "npm:zod@4.1.12",
+    "long": "npm:long@5.3.2"
+  },
+  "fmt": {
+    "exclude": [
+      "gen/"
+    ]
+  },
+  "lint": {
+    "exclude": [
+      "gen/"
+    ]
+  },
+  "tasks": {
+    "gen": "deno run --allow-read --allow-write=gen --allow-env npm:@grpc/proto-loader@0.8.0/build/bin/proto-loader-gen-types.js --longs=String --enums=String --defaults --oneofs --keepCase --grpcLib=@grpc/grpc-js --importFileExtension=.ts --outDir=gen ../../proto/plugin/v1/plugin.proto ../../proto/platform/v1/trigger.proto ../../proto/events/v1/channel.proto"
+  }
+}

@@ -5,6 +5,7 @@ summary: 撤销对合同状态的更新（update_status 的补偿）
 side_effect: command
 idempotency: key
 risk: medium
+requires_approval: true
 input_schema:
   type: object
   additionalProperties: false

@@ -46,6 +46,10 @@ func timerUUID(timerID string) [16]byte { return derivedUUID("timer:" + timerID)
 // humanTaskUUID 由解释器的 human_task_id 字符串派生。
 func humanTaskUUID(taskID string) [16]byte { return derivedUUID("human_task:" + taskID) }
 
+// HumanTaskDBID returns the persisted UUID for an interpreter human_task_id.
+// Platform adapters use it to bind external actions to the exact Run snapshot.
+func HumanTaskDBID(taskID string) string { return uuidString(uuidOf(humanTaskUUID(taskID))) }
+
 // outboxUUID 由 run_id、事件序号与命令在本次转换中的序号派生。
 //
 // 必须含 index：一次转换可能产生多条 outbox（例如人工任务创建同时发通知），

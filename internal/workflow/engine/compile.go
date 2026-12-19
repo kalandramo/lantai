@@ -255,10 +255,12 @@ func compileTimeoutAction(ot *dsl.OnTimeout) (interpreter.TimeoutAction, error) 
 	switch ot.Action {
 	case "fail":
 		return interpreter.TimeoutFail, nil
-	case "approve":
-		return interpreter.TimeoutApprove, nil
 	case "reject":
 		return interpreter.TimeoutReject, nil
+	case "manual":
+		return interpreter.TimeoutManual, nil
+	case "escalate":
+		return interpreter.TimeoutEscalate, nil
 	default:
 		return "", fmt.Errorf("未知 action %q", ot.Action)
 	}

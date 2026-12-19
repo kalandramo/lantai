@@ -26,6 +26,25 @@ func (q *Queries) CancelTimer(ctx context.Context, arg CancelTimerParams) error 
 	return err
 }
 
+const canonicalRunEventPayload = `-- name: CanonicalRunEventPayload :one
+SELECT CAST(CAST($1 AS jsonb) AS text)
+  FROM wf.runs
+ WHERE tenant_id = $2 AND run_id = $3
+`
+
+type CanonicalRunEventPayloadParams struct {
+	Payload  []byte      `json:"payload"`
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RunID    pgtype.UUID `json:"run_id"`
+}
+
+func (q *Queries) CanonicalRunEventPayload(ctx context.Context, arg CanonicalRunEventPayloadParams) (string, error) {
+	row := q.db.QueryRow(ctx, canonicalRunEventPayload, arg.Payload, arg.TenantID, arg.RunID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const closeHumanTask = `-- name: CloseHumanTask :exec
 UPDATE wf.human_tasks
    SET status = $1,
@@ -204,24 +223,99 @@ func (q *Queries) FinishNodeExecution(ctx context.Context, arg FinishNodeExecuti
 	return err
 }
 
+const hasTimelyHumanTaskAction = `-- name: HasTimelyHumanTaskAction :one
+SELECT EXISTS (
+  SELECT 1
+    FROM wf.signals AS s
+   WHERE s.tenant_id = $1
+     AND s.run_id = $2
+     AND s.name = 'human_task.completed'
+     AND s.consumed_at IS NULL
+     AND s.received_at <= $3
+     AND s.payload->>'kind' = 'human_task_action'
+     AND s.payload->>'human_task_id' = $4::text
+)
+`
+
+type HasTimelyHumanTaskActionParams struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	RunID       pgtype.UUID        `json:"run_id"`
+	FireAt      pgtype.Timestamptz `json:"fire_at"`
+	HumanTaskID string             `json:"human_task_id"`
+}
+
+func (q *Queries) HasTimelyHumanTaskAction(ctx context.Context, arg HasTimelyHumanTaskActionParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasTimelyHumanTaskAction,
+		arg.TenantID,
+		arg.RunID,
+		arg.FireAt,
+		arg.HumanTaskID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const insertRun = `-- name: InsertRun :exec
+INSERT INTO wf.runs (
+  tenant_id, run_id, workspace_id, flow_id, flow_version, policy_ver,
+  execution_context, state, context, trigger_id, principal, created_at, updated_at
+) VALUES (
+  $1, $2, $3, $4, $5, $6,
+  $7, 'Pending', $8, $9, $10, $11, $11
+)
+`
+
+type InsertRunParams struct {
+	TenantID         pgtype.UUID        `json:"tenant_id"`
+	RunID            pgtype.UUID        `json:"run_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	FlowID           pgtype.UUID        `json:"flow_id"`
+	FlowVersion      int64              `json:"flow_version"`
+	PolicyVer        string             `json:"policy_ver"`
+	ExecutionContext []byte             `json:"execution_context"`
+	Context          []byte             `json:"context"`
+	TriggerID        string             `json:"trigger_id"`
+	Principal        []byte             `json:"principal"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
+	_, err := q.db.Exec(ctx, insertRun,
+		arg.TenantID,
+		arg.RunID,
+		arg.WorkspaceID,
+		arg.FlowID,
+		arg.FlowVersion,
+		arg.PolicyVer,
+		arg.ExecutionContext,
+		arg.Context,
+		arg.TriggerID,
+		arg.Principal,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertRunEvent = `-- name: InsertRunEvent :exec
 INSERT INTO wf.run_events (
-  tenant_id, run_id, seq, created_at, type, payload, prev_hash, hash
+  tenant_id, run_id, seq, created_at, type, schema_version, payload, prev_hash, hash
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8
+  $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 ON CONFLICT DO NOTHING
 `
 
 type InsertRunEventParams struct {
-	TenantID  pgtype.UUID        `json:"tenant_id"`
-	RunID     pgtype.UUID        `json:"run_id"`
-	Seq       int64              `json:"seq"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	Type      string             `json:"type"`
-	Payload   []byte             `json:"payload"`
-	PrevHash  []byte             `json:"prev_hash"`
-	Hash      []byte             `json:"hash"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	RunID         pgtype.UUID        `json:"run_id"`
+	Seq           int64              `json:"seq"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Type          string             `json:"type"`
+	SchemaVersion int16              `json:"schema_version"`
+	Payload       []byte             `json:"payload"`
+	PrevHash      []byte             `json:"prev_hash"`
+	Hash          []byte             `json:"hash"`
 }
 
 func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) error {
@@ -231,6 +325,7 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 		arg.Seq,
 		arg.CreatedAt,
 		arg.Type,
+		arg.SchemaVersion,
 		arg.Payload,
 		arg.PrevHash,
 		arg.Hash,
@@ -239,7 +334,6 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 }
 
 const lastRunEventHash = `-- name: LastRunEventHash :one
-
 SELECT hash
   FROM wf.run_events
  WHERE tenant_id = $1 AND run_id = $2
@@ -252,13 +346,355 @@ type LastRunEventHashParams struct {
 	RunID    pgtype.UUID `json:"run_id"`
 }
 
-// 引擎热路径的全部写入。每条命令对应一条语句，语句本身不做判断（C15 F3）。
-// 所有查询都带 tenant_id 谓词：tenantcheck 会强制这一点。
 func (q *Queries) LastRunEventHash(ctx context.Context, arg LastRunEventHashParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, lastRunEventHash, arg.TenantID, arg.RunID)
 	var hash []byte
 	err := row.Scan(&hash)
 	return hash, err
+}
+
+const listRunEventsForReplay = `-- name: ListRunEventsForReplay :many
+SELECT seq, type, schema_version, created_at, payload::text AS payload, prev_hash, hash
+  FROM wf.run_events
+ WHERE tenant_id = $1 AND run_id = $2
+ ORDER BY seq
+`
+
+type ListRunEventsForReplayParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RunID    pgtype.UUID `json:"run_id"`
+}
+
+type ListRunEventsForReplayRow struct {
+	Seq           int64              `json:"seq"`
+	Type          string             `json:"type"`
+	SchemaVersion int16              `json:"schema_version"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Payload       string             `json:"payload"`
+	PrevHash      []byte             `json:"prev_hash"`
+	Hash          []byte             `json:"hash"`
+}
+
+func (q *Queries) ListRunEventsForReplay(ctx context.Context, arg ListRunEventsForReplayParams) ([]ListRunEventsForReplayRow, error) {
+	rows, err := q.db.Query(ctx, listRunEventsForReplay, arg.TenantID, arg.RunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunEventsForReplayRow
+	for rows.Next() {
+		var i ListRunEventsForReplayRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Type,
+			&i.SchemaVersion,
+			&i.CreatedAt,
+			&i.Payload,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const loadRunForTask = `-- name: LoadRunForTask :one
+SELECT context, version, last_event_seq, flow_version, workspace_id, state, policy_ver, principal, execution_context
+  FROM wf.runs
+ WHERE tenant_id = $1
+   AND run_id = $2
+`
+
+type LoadRunForTaskParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RunID    pgtype.UUID `json:"run_id"`
+}
+
+type LoadRunForTaskRow struct {
+	Context          []byte      `json:"context"`
+	Version          int64       `json:"version"`
+	LastEventSeq     int64       `json:"last_event_seq"`
+	FlowVersion      int64       `json:"flow_version"`
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
+	State            string      `json:"state"`
+	PolicyVer        string      `json:"policy_ver"`
+	Principal        []byte      `json:"principal"`
+	ExecutionContext []byte      `json:"execution_context"`
+}
+
+func (q *Queries) LoadRunForTask(ctx context.Context, arg LoadRunForTaskParams) (LoadRunForTaskRow, error) {
+	row := q.db.QueryRow(ctx, loadRunForTask, arg.TenantID, arg.RunID)
+	var i LoadRunForTaskRow
+	err := row.Scan(
+		&i.Context,
+		&i.Version,
+		&i.LastEventSeq,
+		&i.FlowVersion,
+		&i.WorkspaceID,
+		&i.State,
+		&i.PolicyVer,
+		&i.Principal,
+		&i.ExecutionContext,
+	)
+	return i, err
+}
+
+const lockDueTimers = `-- name: LockDueTimers :many
+SELECT timer_id, run_id, node_id, iteration_key, kind, fire_at
+  FROM wf.timers
+ WHERE tenant_id = $1
+   AND fired_at IS NULL
+   AND fire_at <= clock_timestamp()
+ ORDER BY fire_at, timer_id
+ LIMIT $2
+ FOR UPDATE SKIP LOCKED
+`
+
+type LockDueTimersParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	Batch    int32       `json:"batch"`
+}
+
+type LockDueTimersRow struct {
+	TimerID      pgtype.UUID        `json:"timer_id"`
+	RunID        pgtype.UUID        `json:"run_id"`
+	NodeID       string             `json:"node_id"`
+	IterationKey string             `json:"iteration_key"`
+	Kind         string             `json:"kind"`
+	FireAt       pgtype.Timestamptz `json:"fire_at"`
+}
+
+func (q *Queries) LockDueTimers(ctx context.Context, arg LockDueTimersParams) ([]LockDueTimersRow, error) {
+	rows, err := q.db.Query(ctx, lockDueTimers, arg.TenantID, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockDueTimersRow
+	for rows.Next() {
+		var i LockDueTimersRow
+		if err := rows.Scan(
+			&i.TimerID,
+			&i.RunID,
+			&i.NodeID,
+			&i.IterationKey,
+			&i.Kind,
+			&i.FireAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockPendingOutbox = `-- name: LockPendingOutbox :many
+SELECT outbox_id, topic, payload
+  FROM wf.outbox
+ WHERE tenant_id = $1
+   AND published_at IS NULL
+ ORDER BY created_at, outbox_id
+ LIMIT $2
+ FOR UPDATE SKIP LOCKED
+`
+
+type LockPendingOutboxParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	Batch    int32       `json:"batch"`
+}
+
+type LockPendingOutboxRow struct {
+	OutboxID pgtype.UUID `json:"outbox_id"`
+	Topic    string      `json:"topic"`
+	Payload  []byte      `json:"payload"`
+}
+
+func (q *Queries) LockPendingOutbox(ctx context.Context, arg LockPendingOutboxParams) ([]LockPendingOutboxRow, error) {
+	rows, err := q.db.Query(ctx, lockPendingOutbox, arg.TenantID, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockPendingOutboxRow
+	for rows.Next() {
+		var i LockPendingOutboxRow
+		if err := rows.Scan(&i.OutboxID, &i.Topic, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockPendingSignals = `-- name: LockPendingSignals :many
+SELECT s.signal_id, s.run_id, s.name, s.dedup_key, s.payload, s.received_at
+  FROM wf.signals AS s
+  JOIN wf.runs AS r
+    ON r.tenant_id = s.tenant_id AND r.run_id = s.run_id
+ WHERE s.tenant_id = $1
+   AND r.tenant_id = $1
+   AND r.state = 'Waiting'
+   AND s.consumed_at IS NULL
+   AND (
+     r.context->>'pending_signal' = s.name
+     OR (s.name = 'human_task.completed'
+         AND s.payload->>'kind' = 'human_task_action'
+         AND r.context->>'pending_human_task_id' = s.payload->>'human_task_key')
+   )
+ ORDER BY s.received_at, s.signal_id
+ LIMIT $2
+ FOR UPDATE OF s SKIP LOCKED
+`
+
+type LockPendingSignalsParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	Batch    int32       `json:"batch"`
+}
+
+type LockPendingSignalsRow struct {
+	SignalID   pgtype.UUID        `json:"signal_id"`
+	RunID      pgtype.UUID        `json:"run_id"`
+	Name       string             `json:"name"`
+	DedupKey   string             `json:"dedup_key"`
+	Payload    []byte             `json:"payload"`
+	ReceivedAt pgtype.Timestamptz `json:"received_at"`
+}
+
+func (q *Queries) LockPendingSignals(ctx context.Context, arg LockPendingSignalsParams) ([]LockPendingSignalsRow, error) {
+	rows, err := q.db.Query(ctx, lockPendingSignals, arg.TenantID, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockPendingSignalsRow
+	for rows.Next() {
+		var i LockPendingSignalsRow
+		if err := rows.Scan(
+			&i.SignalID,
+			&i.RunID,
+			&i.Name,
+			&i.DedupKey,
+			&i.Payload,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockRunForTransition = `-- name: LockRunForTransition :one
+SELECT context, version, last_event_seq, flow_version, workspace_id, state
+  FROM wf.runs
+ WHERE tenant_id = $1 AND run_id = $2
+ FOR UPDATE
+`
+
+type LockRunForTransitionParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RunID    pgtype.UUID `json:"run_id"`
+}
+
+type LockRunForTransitionRow struct {
+	Context      []byte      `json:"context"`
+	Version      int64       `json:"version"`
+	LastEventSeq int64       `json:"last_event_seq"`
+	FlowVersion  int64       `json:"flow_version"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	State        string      `json:"state"`
+}
+
+func (q *Queries) LockRunForTransition(ctx context.Context, arg LockRunForTransitionParams) (LockRunForTransitionRow, error) {
+	row := q.db.QueryRow(ctx, lockRunForTransition, arg.TenantID, arg.RunID)
+	var i LockRunForTransitionRow
+	err := row.Scan(
+		&i.Context,
+		&i.Version,
+		&i.LastEventSeq,
+		&i.FlowVersion,
+		&i.WorkspaceID,
+		&i.State,
+	)
+	return i, err
+}
+
+const markCardActionApplied = `-- name: MarkCardActionApplied :execrows
+UPDATE wf.card_action_uses
+   SET applied_at = $1
+ WHERE tenant_id = $2
+   AND human_task_id = $3
+   AND applied_at IS NULL
+`
+
+type MarkCardActionAppliedParams struct {
+	AppliedAt   pgtype.Timestamptz `json:"applied_at"`
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	HumanTaskID pgtype.UUID        `json:"human_task_id"`
+}
+
+func (q *Queries) MarkCardActionApplied(ctx context.Context, arg MarkCardActionAppliedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markCardActionApplied, arg.AppliedAt, arg.TenantID, arg.HumanTaskID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markOutboxPublished = `-- name: MarkOutboxPublished :execrows
+UPDATE wf.outbox
+   SET published_at = clock_timestamp()
+ WHERE tenant_id = $1
+   AND outbox_id = $2
+   AND published_at IS NULL
+`
+
+type MarkOutboxPublishedParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	OutboxID pgtype.UUID `json:"outbox_id"`
+}
+
+func (q *Queries) MarkOutboxPublished(ctx context.Context, arg MarkOutboxPublishedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markOutboxPublished, arg.TenantID, arg.OutboxID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markTimerFired = `-- name: MarkTimerFired :execrows
+UPDATE wf.timers
+   SET fired_at = clock_timestamp()
+ WHERE tenant_id = $1
+   AND timer_id = $2
+   AND fired_at IS NULL
+`
+
+type MarkTimerFiredParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	TimerID  pgtype.UUID `json:"timer_id"`
+}
+
+func (q *Queries) MarkTimerFired(ctx context.Context, arg MarkTimerFiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markTimerFired, arg.TenantID, arg.TimerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const publishOutbox = `-- name: PublishOutbox :exec
@@ -345,6 +781,18 @@ func (q *Queries) ScheduleTimer(ctx context.Context, arg ScheduleTimerParams) er
 	return err
 }
 
+const setLocalTenant = `-- name: SetLocalTenant :exec
+
+SELECT set_config('lantai.tenant_id', $1::text, true)
+`
+
+// 引擎热路径的全部写入。每条命令对应一条语句，语句本身不做判断（C15 F3）。
+// 所有查询都带 tenant_id 谓词：tenantcheck 会强制这一点。
+func (q *Queries) SetLocalTenant(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, setLocalTenant, tenantID)
+	return err
+}
+
 const setRunState = `-- name: SetRunState :exec
 UPDATE wf.runs
    SET state = $1, updated_at = $2
@@ -394,6 +842,27 @@ func (q *Queries) StartNodeExecution(ctx context.Context, arg StartNodeExecution
 		arg.StartedAt,
 	)
 	return err
+}
+
+const unmarkTimerFired = `-- name: UnmarkTimerFired :execrows
+UPDATE wf.timers
+   SET fired_at = NULL
+ WHERE tenant_id = $1
+   AND timer_id = $2
+   AND fired_at IS NOT NULL
+`
+
+type UnmarkTimerFiredParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	TimerID  pgtype.UUID `json:"timer_id"`
+}
+
+func (q *Queries) UnmarkTimerFired(ctx context.Context, arg UnmarkTimerFiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unmarkTimerFired, arg.TenantID, arg.TimerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateRunSnapshot = `-- name: UpdateRunSnapshot :execrows

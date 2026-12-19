@@ -98,7 +98,7 @@
     "sla": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["due", "escalate_to"],
+      "required": ["due"],
       "properties": {
         "due": { "$ref": "#/$defs/duration" },
         "escalate_to": { "type": "object" }

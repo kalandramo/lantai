@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "human_task_id", "node_id", "decision"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "human_task_id": { "type": "string" },
+    "node_id": { "type": "string" },
+    "decision": { "enum": ["completed", "rejected"] },
+    "decided_by": { "type": "string" },
+    "result": {}
+  }
+}

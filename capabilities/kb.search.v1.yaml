@@ -1,0 +1,32 @@
+name: kb.search
+version: 1
+kind: invoke
+summary: 查询知识库并返回匹配文档
+side_effect: query
+risk: low
+data_class_out: internal
+timeout_max: 10s
+provider:
+  type: connector
+  ref: knowledge-search
+input_schema:
+  type: object
+  additionalProperties: false
+  required: [query]
+  properties:
+    query: { type: string, minLength: 1 }
+output_schema:
+  type: object
+  additionalProperties: false
+  required: [results]
+  properties:
+    results:
+      type: array
+      maxItems: 100
+      items:
+        type: object
+        additionalProperties: false
+        required: [id, text]
+        properties:
+          id: { type: string }
+          text: { type: string }

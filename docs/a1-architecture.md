@@ -21,7 +21,7 @@
 1. **Go 做平台内核**：身份、策略、工作流引擎、事件日志、调度、网关、沙箱编排、审计。变化慢、必须稳定。
 2. **TypeScript 做官方一等扩展语言**：连接器、渠道适配器、代码节点、自定义工具。变化快、外部 SDK 多。
 3. **不追求 Go 代码热卸载，追求"能力热切换"**：新旧版本并行，路由切换，旧实例排空后销毁。
-4. **工作流引擎自研解释器，不暴露"用代码写工作流"的能力**：DSL 声明式，解释器确定性，因此可以用 PostgreSQL 实现持久化而不必引入重型引擎；同时预留 Workflow Port，将来可替换为 Temporal。
+4. **工作流控制流由 DSL 与确定性解释器定义，不暴露"用代码写工作流"的能力**：执行后端通过 Workflow Port 隔离。P0 起始实现为 PostgreSQL；G2 负载未达目标后按 D4 裁决改用 Temporal，保持 DSL 与解释器语义不变。
 5. **dsh 的思想用在两处**：Agent 节点内部的运行时（事件日志为唯一真相、可逆效应、工具三道关、拒绝优先），以及插件生命周期（所有注册必须可撤销）。但不把 dsh 的"无特权内核、主循环可热插拔"扩展成全平台抽象，因为企业平台需要的是可治理而不是最大灵活。
 6. **所有执行范式统一成 Run**：IM 消息、定时器、业务事件、API 调用都是 Trigger，启动一个 Run；对话型智能体是"每条消息一个短 Run 加会话记忆"。
 
@@ -60,8 +60,8 @@
 | D1 | Go 内核 | 高并发、部署简单（静态二进制）、运维友好、企业与云原生生态成熟 | 插件动态性不如 TS，靠协议与多语言宿主弥补 |
 | D2 | 插件通过进程外协议接入，不用 Go `plugin` 包 | Go 代码无法安全卸载，且受构建链与平台限制 | 调用有 RPC 开销（本机 unix socket，通常是亚毫秒到毫秒级，需实测） |
 | D3 | 工作流用 DSL 加解释器 | 确定性、可视化、可静态分析（权限、成本、风险）、可版本固化 | 表达力受限，复杂逻辑需写代码节点 |
-| D4 | 工作流持久化基于 PostgreSQL | 私有化部署只依赖一个数据库，运维门槛低 | 需要自己处理调度、租约、定时器，规模上限低于专用引擎 |
-| D5 | Workflow Port 抽象 | 将来可切换 Temporal 或自研分片引擎 | 多一层接口 |
+| D4 | 工作流执行后端采用 Temporal；PostgreSQL 保留控制面、定义和查询投影 | P0 PG 原型未达到 3,000 tasks/s 与 200ms 调度 P95 门槛，按 G2 后备路线切换 | 私有化需额外部署 Temporal 集群与持久存储，并治理投影的一致性 |
+| D5 | Workflow Port 是 API、Channel、Agent 到执行后端的强制边界；Temporal 为首个生产 adapter | 替换后端不改变 DSL、Interpreter 和设计器契约 | 多一层接口与 adapter 运维 |
 | D6 | Agent 节点只能被声明为"有界活动" | 防止预算失控、无限递归、权限扩大 | 不支持开放式自主任务，需另建"自主模式"并默认关闭 |
 | D7 | 用户代码默认在 gVisor 或 microVM 中运行，租户为隔离边界 | 任意代码必须假设为恶意 | 冷启动与资源成本上升，需预热池 |
 | D8 | 能力（Capability）作为统一目录，Tool、Command、Query、Event 是其子类型 | 工作流节点与 Agent 共用同一套能力、权限与审计 | 目录与契约治理工作量 |
@@ -256,7 +256,7 @@ triggers:
   - id: feishu_upload
     type: channel.message
     channel: feishu
-    when: "message.has_file && message.mentions_bot"
+    when: "trigger.message.has_file == true && trigger.message.mentions_bot == true"
 inputs:
   file: "${trigger.message.files[0]}"
 nodes:
@@ -453,7 +453,8 @@ CREATE TABLE outbox   (...);           -- 待发布事件
 
 - 一等实体，包含：任务内容、表单 Schema、受理人（用户、角色、动态表达式）、SLA、升级链、委托、会签或或签。
 - 通过渠道推送审批卡片，回调进入 Channel Gateway，转成 Signal。
-- 审批人身份必须经由渠道身份映射到平台 Principal，不能信任卡片中的自报用户名。
+- 卡片按钮使用一次性签名令牌，绑定当前受理人和目标人工任务；回调进入 Channel Gateway 后以持久 Signal 交给 Workflow Engine。
+- 审批人身份必须经由渠道身份映射到平台 Principal，不能信任卡片中的自报用户名；Engine 消费前重验任务状态和受理人。
 - 超时默认策略为"升级"或"拒绝"，不得默认通过。
 
 ### 7.8 为什么不是直接用 Temporal
@@ -466,7 +467,7 @@ CREATE TABLE outbox   (...);           -- 待发布事件
 | 规模上限 | 取决于 PG 分片，千万级 Run 需要设计 | 久经验证 |
 | 开发风险 | 调度、租约、定时器要自己做对 | 低 |
 
-结论：产品形态是"可视化 DSL，开箱即用，私有化友好"，自研解释器与之匹配，且工作量集中在可控范围。**风险缓解**：P0 阶段用 2 周做崩溃注入和 10 万并发 Run 的压测原型；若不达标，改用 Temporal 作为执行后端，DSL 与设计器保持不变（这就是 Workflow Port 的意义）。
+初始结论是自研解释器与可视化 DSL 匹配；P0 风险缓解已按约执行，100k 完整执行负载通过状态与回放一致性检查，但峰值仅 1,220.3 tasks/s，调度 P95 为 3.585s，未达到 3,000 tasks/s 与 200ms 门槛。依据 A1 §7.8 后备路线，2026-12-16 将 D4 改为 Temporal 执行后端，保留 DSL、纯函数 Interpreter 与设计器不变；部署、恢复和适配器验收列入 P1。完整裁决见 docs/changes/P0-G2-workflow-backend.md。
 
 ---
 
@@ -657,7 +658,7 @@ type InboundEvent struct {
 
 ### 10.4 适配器形态
 
-- 官方适配器：首批只做飞书（钉钉、企业微信、Slack、Teams 进需求池，不排期），以 TS 实现，运行在 Plugin Host 中（因为各平台 SDK 以 JS 为主）。
+- 官方适配器：首批只做飞书（钉钉、企业微信、Slack、Teams 进需求池，不排期），以 TS 实现，运行在 Plugin Host 中（因为各平台 SDK 以 JS 为主）。入站支持部署用 Webhook；本地开发可选由应用主动建立的长连接，两者进入同一 Gateway 处理管线。
 - 自定义适配器：用户可以上传（例如接入内部 IM），实现统一的 `ChannelAdapter` 协议，运行在沙箱中，只能访问其被授权的渠道密钥。
 - Gateway 内核（去重、路由、限流、重试）在 Go，保证高吞吐与一致性。
 
@@ -1166,7 +1167,7 @@ func (s *EffectScope) Close(ctx context.Context) error {
 - 模板与连接器市场（审核流程）。
 - Supervisor 多 Agent（受控）。
 - Python 运行时，microVM 沙箱档位，BYOK，单元化部署。
-- Temporal 后端适配（视规模需要）。
+- Temporal Workflow Port adapter（G2 已裁决为首个生产后端；纳入 P1，完成部署、租户隔离、恢复与投影一致性门禁后方可用于生产）。
 - 自助化的成本与容量报表。
 
 **需求池（已确认但未排期）**：钉钉、企微适配器及身份映射/SSO/SCIM，Python 运行时，第三方插件市场分账。详见 B1 A1.2 与 B1 §WBS。

@@ -46,4 +46,5 @@ message CardAction {
   string signal_name = 4;
   string signal_dedup_key = 5;
   string run_id = 6;
+  bytes  action_token = 7;
 }

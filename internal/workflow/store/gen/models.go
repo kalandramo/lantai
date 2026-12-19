@@ -64,6 +64,18 @@ type ChInboundEvent struct {
 	EventID         pgtype.UUID        `json:"event_id"`
 }
 
+type ChTriggerOutbox struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	EventID       pgtype.UUID        `json:"event_id"`
+	Payload       []byte             `json:"payload"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
+	LeaseOwner    pgtype.Text        `json:"lease_owner"`
+	LeaseUntil    pgtype.Timestamptz `json:"lease_until"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	DeliveredAt   pgtype.Timestamptz `json:"delivered_at"`
+}
+
 type CpAgentDef struct {
 	TenantID    pgtype.UUID        `json:"tenant_id"`
 	AgentID     pgtype.UUID        `json:"agent_id"`
@@ -175,11 +187,13 @@ type CpSecret struct {
 }
 
 type CpTenant struct {
-	TenantID  pgtype.UUID        `json:"tenant_id"`
-	Name      string             `json:"name"`
-	Status    string             `json:"status"`
-	Timezone  string             `json:"timezone"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	TenantID               pgtype.UUID        `json:"tenant_id"`
+	Name                   string             `json:"name"`
+	Status                 string             `json:"status"`
+	Timezone               string             `json:"timezone"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	SchedulerWeight        int32              `json:"scheduler_weight"`
+	SchedulerCurrentWeight int64              `json:"scheduler_current_weight"`
 }
 
 type CpTenantCapability struct {
@@ -222,6 +236,16 @@ type WfCapabilityInvocation struct {
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
 }
 
+type WfCardActionUse struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	HumanTaskID pgtype.UUID        `json:"human_task_id"`
+	TokenHash   []byte             `json:"token_hash"`
+	EventID     pgtype.UUID        `json:"event_id"`
+	PrincipalID pgtype.UUID        `json:"principal_id"`
+	ConsumedAt  pgtype.Timestamptz `json:"consumed_at"`
+	AppliedAt   pgtype.Timestamptz `json:"applied_at"`
+}
+
 type WfHumanTask struct {
 	HumanTaskID pgtype.UUID        `json:"human_task_id"`
 	TenantID    pgtype.UUID        `json:"tenant_id"`
@@ -261,36 +285,38 @@ type WfOutbox struct {
 }
 
 type WfRun struct {
-	TenantID      pgtype.UUID        `json:"tenant_id"`
-	RunID         pgtype.UUID        `json:"run_id"`
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	FlowID        pgtype.UUID        `json:"flow_id"`
-	FlowVersion   int64              `json:"flow_version"`
-	AgentVersions []byte             `json:"agent_versions"`
-	PolicyVer     string             `json:"policy_ver"`
-	State         string             `json:"state"`
-	Context       []byte             `json:"context"`
-	TriggerID     string             `json:"trigger_id"`
-	Principal     []byte             `json:"principal"`
-	SessionID     pgtype.UUID        `json:"session_id"`
-	ParentRunID   pgtype.UUID        `json:"parent_run_id"`
-	ParentNodeID  pgtype.Text        `json:"parent_node_id"`
-	Depth         int32              `json:"depth"`
-	LastEventSeq  int64              `json:"last_event_seq"`
-	Version       int64              `json:"version"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	TenantID         pgtype.UUID        `json:"tenant_id"`
+	RunID            pgtype.UUID        `json:"run_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	FlowID           pgtype.UUID        `json:"flow_id"`
+	FlowVersion      int64              `json:"flow_version"`
+	AgentVersions    []byte             `json:"agent_versions"`
+	PolicyVer        string             `json:"policy_ver"`
+	State            string             `json:"state"`
+	Context          []byte             `json:"context"`
+	TriggerID        string             `json:"trigger_id"`
+	Principal        []byte             `json:"principal"`
+	SessionID        pgtype.UUID        `json:"session_id"`
+	ParentRunID      pgtype.UUID        `json:"parent_run_id"`
+	ParentNodeID     pgtype.Text        `json:"parent_node_id"`
+	Depth            int32              `json:"depth"`
+	LastEventSeq     int64              `json:"last_event_seq"`
+	Version          int64              `json:"version"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	ExecutionContext []byte             `json:"execution_context"`
 }
 
 type WfRunEvent struct {
-	TenantID  pgtype.UUID        `json:"tenant_id"`
-	RunID     pgtype.UUID        `json:"run_id"`
-	Seq       int64              `json:"seq"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	Type      string             `json:"type"`
-	Payload   []byte             `json:"payload"`
-	PrevHash  []byte             `json:"prev_hash"`
-	Hash      []byte             `json:"hash"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	RunID         pgtype.UUID        `json:"run_id"`
+	Seq           int64              `json:"seq"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Type          string             `json:"type"`
+	Payload       []byte             `json:"payload"`
+	PrevHash      []byte             `json:"prev_hash"`
+	Hash          []byte             `json:"hash"`
+	SchemaVersion int16              `json:"schema_version"`
 }
 
 type WfRunEventsDefault struct {
@@ -339,4 +365,12 @@ type WfTimer struct {
 	Kind         string             `json:"kind"`
 	FireAt       pgtype.Timestamptz `json:"fire_at"`
 	FiredAt      pgtype.Timestamptz `json:"fired_at"`
+}
+
+type WfTriggerInbox struct {
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	EventID     pgtype.UUID        `json:"event_id"`
+	PayloadHash []byte             `json:"payload_hash"`
+	RunIds      []byte             `json:"run_ids"`
+	ReceivedAt  pgtype.Timestamptz `json:"received_at"`
 }

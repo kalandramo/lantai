@@ -1,0 +1,61 @@
+{
+  "admission_delay_p95_ms": 624.089666,
+  "arrival_rate_runs_per_second": 0,
+  "capability_tasks": 2000,
+  "correctness_passed": true,
+  "durable_messages": 1000,
+  "executable_runs": 1000,
+  "go_version": "go1.27.5",
+  "host_arch": "arm64",
+  "host_os": "darwin",
+  "latency_target_p95_ms": 200,
+  "latency_target_passed": false,
+  "measurement": "persisted task run_at to worker dispatch; includes ready backlog and poll wait; excludes Broker/provider execution; timestamps are never reset",
+  "pool_max_connections": 80,
+  "postgres": "PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "queue_delay_max_ms": 893.107,
+  "queue_delay_p50_ms": 56.273,
+  "queue_delay_p95_ms": 441.703,
+  "queue_delay_p99_ms": 640.948,
+  "recorded_at": "2026-12-19T13:04:00.420274Z",
+  "replay_seconds": 0.123774958,
+  "replayed_runs": 1000,
+  "resident_runs": 10000,
+  "rls_enforced": true,
+  "scheduler_reservation": 64,
+  "seed_seconds": 2.00991325,
+  "task_batch": 100,
+  "tasks_per_second": 1095.1843675008636,
+  "tenants": [
+    {
+      "published": 572,
+      "runs": 5715,
+      "succeeded": 572,
+      "tasks_remaining": 0,
+      "waiting": 5143
+    },
+    {
+      "published": 285,
+      "runs": 2856,
+      "succeeded": 285,
+      "tasks_remaining": 0,
+      "waiting": 2571
+    },
+    {
+      "published": 143,
+      "runs": 1429,
+      "succeeded": 143,
+      "tasks_remaining": 0,
+      "waiting": 1286
+    }
+  ],
+  "throughput_target_exercised": true,
+  "throughput_target_passed": false,
+  "throughput_target_tasks_per_second": 3000,
+  "waiting_runs": 9000,
+  "worker_concurrency": 64,
+  "worker_errors": 0,
+  "worker_poll_ms": 100,
+  "worker_poll_policy": "idle-only",
+  "workload_seconds": 1.8261765410000002
+}

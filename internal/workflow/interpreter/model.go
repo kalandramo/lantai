@@ -11,6 +11,7 @@ package interpreter
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -81,7 +82,8 @@ type State struct {
 
 	// PendingHumanTaskID 是当前等待的人工任务的确定性键字符串（CR-14）。
 	// 非空表示运行正在等待该任务完成；task.completed 事件必须携带相同的键。
-	PendingHumanTaskID string `json:"pending_human_task_id,omitempty"`
+	PendingHumanTaskID          string `json:"pending_human_task_id,omitempty"`
+	PendingTimeoutActionApplied bool   `json:"pending_timeout_action_applied,omitempty"`
 
 	// PendingSignal 是当前等待的信号名。非空时 signal.received 必须匹配才能消费。
 	PendingSignal string `json:"pending_signal,omitempty"`
@@ -148,7 +150,8 @@ type Event struct {
 	Error  *NodeError      `json:"error,omitempty"`  // node.failed
 
 	// timer
-	TimerID string `json:"timer_id,omitempty"` // timer.fired
+	TimerID   string `json:"timer_id,omitempty"`   // timer.fired
+	TimerKind string `json:"timer_kind,omitempty"` // 持久事件中的 C10 timer kind
 
 	// cancellation
 	Reason string `json:"reason,omitempty"` // run.cancelled
@@ -166,6 +169,15 @@ type Event struct {
 	SignalPayload json.RawMessage `json:"signal_payload,omitempty"` // signal.received
 }
 
+// PersistedEvent is the immutable event row projection consumed by replay.
+type PersistedEvent struct {
+	Seq           int64
+	Type          string
+	SchemaVersion int
+	OccurredAt    time.Time
+	Payload       json.RawMessage
+}
+
 // Command 是解释器对引擎的指令。所有命令在同一事务内按返回顺序执行。
 type Command interface {
 	Kind() string
@@ -174,12 +186,14 @@ type Command interface {
 // AppendRunEvent 把本次输入事件写入 wf.run_events。
 // 每次转换的第一条命令恒为它：事件落库与状态推进必须同一事务（F3）。
 type AppendRunEvent struct {
-	Seq        int64           `json:"seq"`
-	EventKind  EventKind       `json:"event_kind"`
-	NodeID     string          `json:"node_id,omitempty"`
-	Attempt    int             `json:"attempt,omitempty"`
-	OccurredAt time.Time       `json:"occurred_at"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
+	Seq           int64           `json:"seq"`
+	EventKind     EventKind       `json:"event_kind"`
+	EventType     string          `json:"event_type,omitempty"` // C10 持久化事件名；空值表示旧格式
+	SchemaVersion int             `json:"schema_version,omitempty"`
+	NodeID        string          `json:"node_id,omitempty"`
+	Attempt       int             `json:"attempt,omitempty"`
+	OccurredAt    time.Time       `json:"occurred_at"`
+	Payload       json.RawMessage `json:"payload,omitempty"`
 }
 
 func (AppendRunEvent) Kind() string { return "append_run_event" }
@@ -321,4 +335,54 @@ func MarshalCommands(cmds []Command) ([]byte, error) {
 		out = append(out, wrapped{Kind: c.Kind(), Cmd: c})
 	}
 	return json.Marshal(out)
+}
+
+// UnmarshalCommands decodes the stable command envelope used by durable
+// backends to pass interpreter output to a transactional projection activity.
+func UnmarshalCommands(encoded []byte) ([]Command, error) {
+	type wrapped struct {
+		Kind string          `json:"kind"`
+		Cmd  json.RawMessage `json:"cmd"`
+	}
+	var items []wrapped
+	if err := json.Unmarshal(encoded, &items); err != nil {
+		return nil, fmt.Errorf("decode interpreter commands: %w", err)
+	}
+	commands := make([]Command, 0, len(items))
+	for index, item := range items {
+		var command Command
+		switch item.Kind {
+		case "append_run_event":
+			command = &AppendRunEvent{}
+		case "set_run_status":
+			command = &SetRunStatus{}
+		case "start_node_execution":
+			command = &StartNodeExecution{}
+		case "finish_node_execution":
+			command = &FinishNodeExecution{}
+		case "invoke_capability":
+			command = &InvokeCapability{}
+		case "schedule_timer":
+			command = &ScheduleTimer{}
+		case "cancel_timer":
+			command = &CancelTimer{}
+		case "publish_outbox":
+			command = &PublishOutbox{}
+		case "create_human_task":
+			command = &CreateHumanTask{}
+		case "escalate_human_task":
+			command = &EscalateHumanTask{}
+		case "close_human_task":
+			command = &CloseHumanTask{}
+		case "consume_signal":
+			command = &ConsumeSignal{}
+		default:
+			return nil, fmt.Errorf("decode interpreter command %d: unknown kind %q", index, item.Kind)
+		}
+		if err := json.Unmarshal(item.Cmd, command); err != nil {
+			return nil, fmt.Errorf("decode interpreter command %d (%s): %w", index, item.Kind, err)
+		}
+		commands = append(commands, command)
+	}
+	return commands, nil
 }

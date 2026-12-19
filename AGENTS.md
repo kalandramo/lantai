@@ -23,8 +23,10 @@
 6. `loop` 必须有 `max_iterations`（≤100），`map` 必须有 `max_items`（≤1000）和 `max_concurrency`（≤50）。
 7. 需要租户、预算、策略信息的函数，参数只能是 `context.Context`，内部调用
    `execctx.FromContext`，不准单独传 `tenantID string` 之类的参数。
-8. 任何数据库查询必须带 `tenant_id` 条件。唯一例外是任务领取（`ClaimTasks`），
-   必须在查询上方写注释 `-- tenant-isolation: cross-tenant-by-design` 才能通过检查。
+8. 任何业务数据查询必须带 `tenant_id` 条件。有限的平台级例外是任务领取（`ClaimTasks`）
+   和 workflow scheduler 对 cp.tenants 租户调度元数据及行内轮转状态的读取；例外查询必须在查询上方写
+   `-- tenant-isolation: cross-tenant-by-design`，且只能读取调度所需字段，不得读取租户业务数据。
+   scheduler 例外限于 internal/platform 的 scheduler repository 对 cp.tenants 活跃候选与行内调度权重列的读取；所有 Run、task、timer、signal、event、outbox 查询仍须逐租户过滤并受 RLS 保护。
 9. 沙箱新建实例的网络策略默认必须是 `DenyAll`。未经扫描通过（`scan_status=passed`）
    的插件包不能进入 `active` 状态。
 10. `human_task` 的 `on_timeout.action` 枚举只能是 `escalate`、`reject`、`manual`，不能是 `approve`。
@@ -63,3 +65,9 @@ make test                # 单测，含解释器属性测试、崩溃注入
 停下，不要自己决定"大概是这个意思"。在 PR 描述里写清楚冲突点，按 A5 提变更单，
 等确认后再继续。架构文档 > C15 > ADR > 具体契约文档细节，这是唯一的裁决顺序，
 不是谁的代码先写出来谁说了算。
+
+## 5. 本机开发环境协作约定
+
+1. 飞书测试应用的凭证和相关配置已经写入用户的 zsh 环境变量。需要真实飞书联调时，直接读取现有环境配置，不要重复向用户索要或确认这些信息。不得在日志、提交、文档示例或回复中输出凭证值。
+2. S3/Vault 联调使用本机开发容器。Agent 可以自行启动、停止和检查这些容器；本机开发环境的认证信息已经配置，可从现有 zsh 环境或项目本地配置读取，不要重复向用户索要。不得把认证信息写入仓库或提交记录。
+3. 飞书 Webhook 的真实平台验证需要公网可访问的 IP 或隧道。本机没有公网入口时，不要重复要求用户配置或声称已完成真实 Webhook 联调；本机使用长连接验证，Webhook 只做本地协议与 Host 测试，真实 Webhook 验证留到具备公网入口的部署环境。

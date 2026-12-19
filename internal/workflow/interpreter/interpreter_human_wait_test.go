@@ -39,6 +39,25 @@ func approvalState() State {
 		FlowName: "leave", FlowVersion: 1, Status: StatusPending}
 }
 
+type approvalOutputEvaluator struct{}
+
+func (approvalOutputEvaluator) EvalBool(expr string, scope Scope) (bool, error) {
+	var output struct {
+		Approved bool `json:"approved"`
+	}
+	if err := json.Unmarshal(scope.Nodes["approve"], &output); err != nil {
+		return false, err
+	}
+	switch expr {
+	case "nodes.approve.approved":
+		return output.Approved, nil
+	case "!nodes.approve.approved":
+		return !output.Approved, nil
+	default:
+		return false, errors.New("unexpected expression: " + expr)
+	}
+}
+
 func TestHumanTaskCreatesTaskAndDueTimer(t *testing.T) {
 	f := approvalFlow(t, false, TimeoutFail)
 	it := New(stubEval{})
@@ -157,9 +176,61 @@ func TestHumanTaskEscalatesThenTimesOut(t *testing.T) {
 	}
 }
 
-func TestHumanTaskTimeoutApprove(t *testing.T) {
-	f := approvalFlow(t, false, TimeoutApprove)
-	it := New(stubEval{truthy: map[string]bool{"nodes.approve.approved": true}})
+func TestHumanTaskEscalateActionWaitsOneAdditionalWindow(t *testing.T) {
+	f := approvalFlow(t, true, TimeoutEscalate)
+	it := New(stubEval{})
+	startedTransition, err := it.Next(approvalState(), started(1, t0, `{}`), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := startedTransition.State
+	escalation, err := it.Next(first, Event{
+		Seq: 2, Kind: EvTimerFired, OccurredAt: t0.Add(time.Hour),
+		NodeID: "approve", Attempt: 1, TimerID: first.PendingTimer,
+	}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := it.Next(escalation.State, Event{
+		Seq: 3, Kind: EvTimerFired, OccurredAt: t0.Add(2 * time.Hour),
+		NodeID: "approve", Attempt: 1, TimerID: escalation.State.PendingTimer,
+	}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.State.Status != StatusWaiting || second.State.PendingHumanTaskID == "" || second.State.PendingTimerKind != timerSLADue {
+		t.Fatalf("escalate 后应保留人工等待并设置一次额外窗口: %+v", second.State)
+	}
+	if second.State.PendingTimer == escalation.State.PendingTimer {
+		t.Fatal("续期 timer 必须使用新 ID，已触发的 timer 行会保留")
+	}
+	if tm, ok := findCmd[*ScheduleTimer](second.Commands); !ok || !tm.FireAt.Equal(t0.Add(3*time.Hour)) {
+		t.Fatalf("应再等待一个完整 SLA 窗口: %+v, found=%v", tm, ok)
+	}
+	if _, ok := findCmd[*EscalateHumanTask](second.Commands); !ok {
+		t.Fatal("escalate 动作必须转交任务")
+	}
+	third, err := it.Next(second.State, Event{
+		Seq: 4, Kind: EvTimerFired, OccurredAt: t0.Add(3 * time.Hour),
+		NodeID: "approve", Attempt: 1, TimerID: second.State.PendingTimer,
+	}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.State.Status != StatusWaiting || third.State.PendingHumanTaskID == "" || third.State.PendingTimer != "" {
+		t.Fatalf("额外窗口到期后应保留人工等待并停止定时器: %+v", third.State)
+	}
+	if _, ok := findCmd[*ScheduleTimer](third.Commands); ok {
+		t.Fatal("额外窗口到期后不能无限续期")
+	}
+	if _, ok := findCmd[*EscalateHumanTask](third.Commands); ok {
+		t.Fatal("额外窗口到期后不能重复升级")
+	}
+}
+
+func TestHumanTaskTimeoutReject(t *testing.T) {
+	f := approvalFlow(t, false, TimeoutReject)
+	it := New(approvalOutputEvaluator{})
 	waiting, _ := it.Next(approvalState(), started(1, t0, `{}`), f)
 	tr, err := it.Next(waiting.State, Event{
 		Seq: 2, Kind: EvTimerFired, OccurredAt: t0.Add(time.Hour),
@@ -168,13 +239,58 @@ func TestHumanTaskTimeoutApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.State.Status != StatusSucceeded || tr.State.NodeID != "done" {
-		t.Fatalf("action=approve 超时应视为通过: %+v", tr.State)
+	if tr.State.Status != StatusFailed || tr.State.NodeID != "rejected" {
+		t.Fatalf("action=reject 超时应走拒绝分支: %+v", tr.State)
 	}
 	var out map[string]any
 	_ = json.Unmarshal(tr.State.Outputs["approve"], &out)
-	if out["approved"] != true || out["by"] != "timeout" {
-		t.Fatalf("超时通过的输出错误: %s", tr.State.Outputs["approve"])
+	if out["approved"] != false || out["by"] != "timeout" {
+		t.Fatalf("超时拒绝的输出错误: %s", tr.State.Outputs["approve"])
+	}
+}
+
+func TestHumanTaskTimeoutManualKeepsTaskWaiting(t *testing.T) {
+	f := approvalFlow(t, false, TimeoutManual)
+	it := New(approvalOutputEvaluator{})
+	waiting, err := it.Next(approvalState(), started(1, t0, `{}`), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, timerID := waiting.State.PendingHumanTaskID, waiting.State.PendingTimer
+
+	manual, err := it.Next(waiting.State, Event{
+		Seq: 2, Kind: EvTimerFired, OccurredAt: t0.Add(time.Hour),
+		NodeID: "approve", TimerID: timerID,
+	}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manual.State.Status != StatusWaiting || manual.State.PendingHumanTaskID != taskID {
+		t.Fatalf("manual 到期后应保留等待中的人工任务: %+v", manual.State)
+	}
+	if manual.State.PendingTimer != "" || manual.State.PendingTimerKind != "" || manual.State.PendingAttempt != 0 {
+		t.Fatalf("manual 到期后不应保留已触发的 timer: %+v", manual.State)
+	}
+	if _, ok := findCmd[*CancelTimer](manual.Commands); !ok {
+		t.Fatal("manual 到期后必须清理 SLA timer")
+	}
+	if _, ok := findCmd[*CloseHumanTask](manual.Commands); ok {
+		t.Fatal("manual 到期不能关闭人工任务")
+	}
+	if _, ok := findCmd[*FinishNodeExecution](manual.Commands); ok {
+		t.Fatal("manual 到期不能结束 human_task 节点")
+	}
+
+	completed, err := it.Next(manual.State, Event{
+		Seq: 3, Kind: EvTaskCompleted, OccurredAt: t0.Add(2 * time.Hour),
+		NodeID: "approve", HumanTaskID: taskID, TaskStatus: "completed",
+		TaskResult: json.RawMessage(`{}`), DecidedBy: "u-1",
+	}, f)
+	if err != nil {
+		t.Fatalf("manual 到期后仍应接受人工决定: %v", err)
+	}
+	if completed.State.Status != StatusSucceeded || completed.State.NodeID != "done" {
+		t.Fatalf("人工决定后应正常推进: %+v", completed.State)
 	}
 }
 
@@ -336,8 +452,8 @@ func TestNewFlowValidatesHumanTaskAndWait(t *testing.T) {
 }
 
 func TestHumanTaskReplayDeterministic(t *testing.T) {
-	f := approvalFlow(t, true, TimeoutApprove)
-	it := New(stubEval{truthy: map[string]bool{"nodes.approve.approved": true}})
+	f := approvalFlow(t, true, TimeoutReject)
+	it := New(approvalOutputEvaluator{})
 	evs := []Event{
 		started(1, t0, `{}`),
 		{Seq: 2, Kind: EvTimerFired, OccurredAt: t0.Add(time.Hour), NodeID: "approve", TimerID: "run-1:approve:sla_escalate:1"},
@@ -355,7 +471,7 @@ func TestHumanTaskReplayDeterministic(t *testing.T) {
 	if string(j1) != string(j2) || string(m1) != string(m2) {
 		t.Fatal("human_task 重放不一致")
 	}
-	if s1.Status != StatusSucceeded {
-		t.Fatalf("升级后超时 approve 应成功结束: %+v", s1)
+	if s1.Status != StatusFailed {
+		t.Fatalf("升级后超时 reject 应拒绝结束: %+v", s1)
 	}
 }

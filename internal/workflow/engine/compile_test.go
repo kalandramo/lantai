@@ -249,6 +249,32 @@ nodes:
 	}
 }
 
+func TestCompileHumanTaskManualTimeout(t *testing.T) {
+	src := `
+apiVersion: flow/v1
+kind: Flow
+metadata: {name: manual_timeout}
+triggers: [{id: t1, type: manual, start: approve}]
+nodes:
+  - id: approve
+    type: human_task
+    assignee: {role: manager}
+    form: forms/leave@1
+    sla: {due: 1h, escalate_to: {role: director}}
+    on_timeout: {action: manual}
+    next: done
+  - {id: done, type: end}
+`
+	ir, err := Compile(parseFlow(t, src), 1)
+	if err != nil {
+		t.Fatalf("静态合法的 manual 超时动作应可编译: %v", err)
+	}
+	n, ok := ir.Node("approve")
+	if !ok || n.TimeoutAction != interpreter.TimeoutManual {
+		t.Fatalf("manual 超时动作未映射到 IR: %+v", n)
+	}
+}
+
 func TestCompileWaitVariants(t *testing.T) {
 	src := `
 apiVersion: flow/v1

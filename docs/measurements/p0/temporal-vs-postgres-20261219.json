@@ -1,0 +1,28 @@
+{
+  "recorded_at": "2026-12-19T13:04:00Z",
+  "workload_alignment": {
+    "temporal_active_runs": 1000,
+    "postgres_active_runs": 1000,
+    "postgres_resident_runs": 10000,
+    "capability_tasks_each": 2
+  },
+  "postgres": {
+    "tasks_per_second": 1095.1843675008636,
+    "workload_seconds": 1.8261765410000002,
+    "queue_delay_p95_ms": 441.703,
+    "admission_delay_p95_ms": 624.089666,
+    "correctness_passed": true
+  },
+  "temporal": {
+    "capability_tasks_per_second": 121.58022591154786,
+    "workflow_starts_per_second": 1099.497667003388,
+    "drain_seconds": 16.450043459,
+    "correctness_passed": true
+  },
+  "comparison": {
+    "postgres_to_temporal_capability_throughput_ratio": 9.007915220503316,
+    "temporal_throughput_percent_of_postgres": 11.101347820457454,
+    "temporal_slower_percent": 88.89865217954255,
+    "scope": "PG includes 9000 waiting residents and reports active worker drain only; Temporal run includes 1000 active workflows and includes client start plus all Temporal activities. This is a directional comparison, not a final capacity limit."
+  }
+}

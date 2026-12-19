@@ -5,12 +5,14 @@
 package execctx
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/kalandramo/bald/pkg/contextx"
+	"github.com/kalandramo/bald/contextx"
 )
 
 type PrincipalKind string
@@ -19,28 +21,46 @@ const (
 	PrincipalUser    PrincipalKind = "user"
 	PrincipalService PrincipalKind = "service"
 	PrincipalAgent   PrincipalKind = "agent"
+	PrincipalTrigger PrincipalKind = "trigger"
 )
 
 // Principal 是平台身份，不是渠道自报的用户名（C4 §2.5 human_tasks.decided_by 同源）。
 type Principal struct {
-	ID   string
-	Kind PrincipalKind
+	ID   string        `json:"id"`
+	Kind PrincipalKind `json:"kind"`
 }
 
 type DataClass string
 
 const (
-	DataClassPublic   DataClass = "public"
-	DataClassInternal DataClass = "internal"
-	DataClassSecret   DataClass = "secret"
+	DataClassPublic       DataClass = "public"
+	DataClassInternal     DataClass = "internal"
+	DataClassConfidential DataClass = "confidential"
+	DataClassRestricted   DataClass = "restricted"
 )
 
 // BudgetLease 是本次执行可消耗的剩余额度快照，由上游在创建 Run 时分配。
 type BudgetLease struct {
-	RemainingTokens       int64
-	RemainingCostMicroCNY int64
-	RemainingCalls        int32
-	RemainingMS           int64
+	RemainingTokens       int64 `json:"remaining_tokens"`
+	RemainingCostMicroCNY int64 `json:"remaining_cost_micro_cny"`
+	RemainingCalls        int32 `json:"remaining_calls"`
+	RemainingMS           int64 `json:"remaining_ms"`
+}
+
+// RunSnapshot is the immutable execution identity captured when a Run starts.
+// NodeID and Attempt are deliberately excluded because they are derived from
+// the task currently executing. Budget consumption remains authoritative in
+// the Broker ledger; this value records the Run's initial lease.
+type RunSnapshot struct {
+	TenantID    string      `json:"tenant_id"`
+	WorkspaceID string      `json:"workspace_id"`
+	Principal   Principal   `json:"principal"`
+	RunID       string      `json:"run_id"`
+	TraceID     string      `json:"trace_id"`
+	Budget      BudgetLease `json:"budget"`
+	PolicyVer   string      `json:"policy_ver"`
+	DataClass   DataClass   `json:"data_class"`
+	Deadline    time.Time   `json:"deadline"`
 }
 
 // ExecContext 字段定义见架构文档 §5.3。
@@ -56,6 +76,74 @@ type ExecContext struct {
 	PolicyVer   string
 	DataClass   DataClass
 	Deadline    time.Time
+}
+
+// MarshalRunSnapshot serializes the Run-scoped identity from context. It
+// rejects node-scoped contexts so a task's transient attempt cannot become
+// part of the immutable Run identity.
+func MarshalRunSnapshot(ctx context.Context) ([]byte, error) {
+	ec, err := FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ec.RunID == "" || ec.NodeID != "" || ec.Attempt != 0 {
+		return nil, fmt.Errorf("%w: Run snapshot requires Run scope", ErrIncompleteContext)
+	}
+	if !validBudget(ec.Budget) {
+		return nil, fmt.Errorf("%w: negative Run budget", ErrIncompleteContext)
+	}
+	snapshot := RunSnapshot{
+		TenantID: ec.TenantID, WorkspaceID: ec.WorkspaceID, Principal: ec.Principal,
+		RunID: ec.RunID, TraceID: ec.TraceID, Budget: ec.Budget, PolicyVer: ec.PolicyVer,
+		DataClass: ec.DataClass, Deadline: ec.Deadline,
+	}
+	return json.Marshal(snapshot)
+}
+
+// RestoreRunSnapshot restores the immutable Run identity into ctx. Callers
+// must compare the returned tenant/workspace/run IDs with the locked database
+// row before using the context.
+func RestoreRunSnapshot(ctx context.Context, raw []byte) (context.Context, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, fmt.Errorf("%w: malformed Run snapshot", ErrIncompleteContext)
+	}
+	for _, key := range []string{"tenant_id", "workspace_id", "principal", "run_id", "trace_id", "budget", "policy_ver", "data_class", "deadline"} {
+		if value, ok := fields[key]; !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return nil, fmt.Errorf("%w: missing Run snapshot field %s", ErrIncompleteContext, key)
+		}
+	}
+	var budgetFields map[string]json.RawMessage
+	if err := json.Unmarshal(fields["budget"], &budgetFields); err != nil {
+		return nil, fmt.Errorf("%w: malformed Run budget", ErrIncompleteContext)
+	}
+	for _, key := range []string{"remaining_tokens", "remaining_cost_micro_cny", "remaining_calls", "remaining_ms"} {
+		if value, ok := budgetFields[key]; !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return nil, fmt.Errorf("%w: missing budget field %s", ErrIncompleteContext, key)
+		}
+	}
+	var snapshot RunSnapshot
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&snapshot); err != nil {
+		return nil, fmt.Errorf("%w: decode Run execution context: %v", ErrIncompleteContext, err)
+	}
+	ec := ExecContext{
+		TenantID: snapshot.TenantID, WorkspaceID: snapshot.WorkspaceID, Principal: snapshot.Principal,
+		RunID: snapshot.RunID, TraceID: snapshot.TraceID, Budget: snapshot.Budget,
+		PolicyVer: snapshot.PolicyVer, DataClass: snapshot.DataClass, Deadline: snapshot.Deadline,
+	}
+	if err := ec.validateCore(); err != nil {
+		return nil, err
+	}
+	if ec.RunID == "" || !validBudget(ec.Budget) {
+		return nil, fmt.Errorf("%w: empty RunID or negative budget", ErrIncompleteContext)
+	}
+	return Inject(ctx, ec)
+}
+
+func validBudget(b BudgetLease) bool {
+	return b.RemainingTokens >= 0 && b.RemainingCostMicroCNY >= 0 && b.RemainingCalls >= 0 && b.RemainingMS >= 0
 }
 
 var (
@@ -79,16 +167,38 @@ func (ec ExecContext) validateCore() error {
 		return fmt.Errorf("%w: Principal.ID 为空", ErrIncompleteContext)
 	case ec.Principal.Kind == "":
 		return fmt.Errorf("%w: Principal.Kind 为空", ErrIncompleteContext)
+	case !validPrincipalKind(ec.Principal.Kind):
+		return fmt.Errorf("%w: Principal.Kind 非法", ErrIncompleteContext)
 	case ec.TraceID == "":
 		return fmt.Errorf("%w: TraceID 为空", ErrIncompleteContext)
 	case ec.PolicyVer == "":
 		return fmt.Errorf("%w: PolicyVer 为空", ErrIncompleteContext)
 	case ec.DataClass == "":
 		return fmt.Errorf("%w: DataClass 为空", ErrIncompleteContext)
+	case !validDataClass(ec.DataClass):
+		return fmt.Errorf("%w: DataClass 非法", ErrIncompleteContext)
 	case ec.Deadline.IsZero():
 		return fmt.Errorf("%w: Deadline 为零值", ErrIncompleteContext)
 	}
 	return nil
+}
+
+func validPrincipalKind(kind PrincipalKind) bool {
+	switch kind {
+	case PrincipalUser, PrincipalService, PrincipalAgent, PrincipalTrigger:
+		return true
+	default:
+		return false
+	}
+}
+
+func validDataClass(class DataClass) bool {
+	switch class {
+	case DataClassPublic, DataClassInternal, DataClassConfidential, DataClassRestricted:
+		return true
+	default:
+		return false
+	}
 }
 
 // IsNodeScoped 表示当前上下文已绑定到具体节点执行。

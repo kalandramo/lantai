@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "tool": "bald gen app",
+  "spec": "7e16ceefbab03314a4f6c38912e5539bca76970657c288949715eb9ad0b7ee6c",
+  "files": [
+    {
+      "path": ".dockerignore",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "api/buf.gen.yaml",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "api/buf.yaml",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "build/docker/lantai-channel-gateway/Dockerfile",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "build/docker/lantai-egress-proxy/Dockerfile",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "build/docker/lantai-workflow-engine/Dockerfile",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "cmd/lantai-channel-gateway/app/command.go",
+      "ownership": "owned",
+      "hash": "53a871e8b505c52ed56b61edcb5d74642afe2972d1751272528b81aedc064068"
+    },
+    {
+      "path": "cmd/lantai-channel-gateway/app/custom.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "cmd/lantai-channel-gateway/main.go",
+      "ownership": "owned",
+      "hash": "810f159562f3b0d0339412ab1a9780eb0a1b4b2218390bcb18826d2478ad7f79"
+    },
+    {
+      "path": "cmd/lantai-egress-proxy/app/command.go",
+      "ownership": "owned",
+      "hash": "f44b7450e4a5ab2194b9f2ec2f59070c156c30c2e176749aea0d09b404c5c483"
+    },
+    {
+      "path": "cmd/lantai-egress-proxy/app/custom.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "cmd/lantai-egress-proxy/main.go",
+      "ownership": "owned",
+      "hash": "cec19074732867b1f0f266854a2011c604b8ef7b2e9807585f548fd33a9a532e"
+    },
+    {
+      "path": "cmd/lantai-workflow-engine/app/command.go",
+      "ownership": "owned",
+      "hash": "5b9deefc98b4348aad8e3dc6ab52dc06f10559745bb13e1f8b235b9de4e240ec"
+    },
+    {
+      "path": "cmd/lantai-workflow-engine/app/custom.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "cmd/lantai-workflow-engine/main.go",
+      "ownership": "owned",
+      "hash": "251eb4accadf69060620e3e0d3c8a2f8ab38fcb5f8ed441ca1c77a1729ff1431"
+    },
+    {
+      "path": "configs/lantai-channel-gateway.yaml",
+      "ownership": "owned",
+      "hash": "a75295b775ed2956e4484883688512d13f1dffdf08dd1fdcc98a6ece7de87825"
+    },
+    {
+      "path": "configs/lantai-egress-proxy.yaml",
+      "ownership": "owned",
+      "hash": "ed1df37f5f81c19be3cd2fe3d35de634fa3ab1d4eb280d1d87d011c3d5cfcea0"
+    },
+    {
+      "path": "configs/lantai-workflow-engine.yaml",
+      "ownership": "owned",
+      "hash": "f775a4da3c1a9c175356f5360d942c5293c97ca96a489e9234be28f6a022908d"
+    },
+    {
+      "path": "internal/bootstrap/assemble.gen.go",
+      "ownership": "owned",
+      "hash": "3b8871404eaef161210bb6309d87b695959e23610bded8c2e9b75f32e791aede"
+    },
+    {
+      "path": "internal/bootstrap/custom.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "internal/bootstrap/domains.gen.go",
+      "ownership": "owned",
+      "hash": "d6eee364756ea94fc5c76f344e1edcc1faa9f53463d00ab0cdd094678b3069f6"
+    },
+    {
+      "path": "internal/bootstrap/roles.gen.go",
+      "ownership": "owned",
+      "hash": "66185b665d423ae180475939aa3c37d1db3ebc99d1a732d53425258c1fb90520"
+    },
+    {
+      "path": "internal/bootstrap/seed/policies.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "internal/bootstrap/seed/seed.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "internal/platform/apiserver.go",
+      "ownership": "seeded",
+      "hash": "seeded"
+    },
+    {
+      "path": "internal/platform/layering_invariant_test.go",
+      "ownership": "owned",
+      "hash": "5dc6f42ca9370fb6139751d8779c3d6068c2a6bc0067ca4ff5fdb945dd77f0b8"
+    },
+    {
+      "path": "taskfile.yml",
+      "ownership": "owned",
+      "hash": "27f2cc7660e5a4156b307d7d1e418d7bed96cabe7e6b57853c368df28472f7ba"
+    }
+  ]
+}

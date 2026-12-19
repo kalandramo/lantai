@@ -1,0 +1,39 @@
+# 目标目录树的构建入口（bald gen app 生成）。
+version: "3"
+
+tasks:
+  proto:
+    desc: 生成 protobuf 代码（插件与输出见 api/buf.gen.yaml）
+    dir: api
+    cmds:
+      - buf generate
+  run-workflow-engine:
+    desc: 本地运行角色 workflow-engine（读 configs/lantai-workflow-engine.yaml）
+    cmds:
+      - go run ./cmd/lantai-workflow-engine
+  run-channel-gateway:
+    desc: 本地运行角色 channel-gateway（读 configs/lantai-channel-gateway.yaml）
+    cmds:
+      - go run ./cmd/lantai-channel-gateway
+  run-egress-proxy:
+    desc: 本地运行角色 egress-proxy（读 configs/lantai-egress-proxy.yaml）
+    cmds:
+      - go run ./cmd/lantai-egress-proxy
+  verify:
+    desc: 构建 + vet + 测试（layering 不变量含在内）
+    cmds:
+      - go build ./...
+      - go vet ./...
+      - go test ./...
+  image-workflow-engine:
+    desc: 构建角色 workflow-engine 的容器镜像（多阶段 + distroless，产物见 build/docker/lantai-workflow-engine/Dockerfile）
+    cmds:
+      - docker build -f build/docker/lantai-workflow-engine/Dockerfile -t lantai-workflow-engine:dev .
+  image-channel-gateway:
+    desc: 构建角色 channel-gateway 的容器镜像（多阶段 + distroless，产物见 build/docker/lantai-channel-gateway/Dockerfile）
+    cmds:
+      - docker build -f build/docker/lantai-channel-gateway/Dockerfile -t lantai-channel-gateway:dev .
+  image-egress-proxy:
+    desc: 构建角色 egress-proxy 的容器镜像（多阶段 + distroless，产物见 build/docker/lantai-egress-proxy/Dockerfile）
+    cmds:
+      - docker build -f build/docker/lantai-egress-proxy/Dockerfile -t lantai-egress-proxy:dev .

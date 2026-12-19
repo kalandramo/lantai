@@ -1,0 +1,23 @@
+name: doc.parse
+version: 1
+kind: invoke
+summary: 解析文档并返回文本
+side_effect: query
+risk: low
+data_class_out: internal
+timeout_max: 30s
+provider:
+  type: connector
+  ref: document-parser
+input_schema:
+  type: object
+  additionalProperties: false
+  required: [file_id]
+  properties:
+    file_id: { type: string, minLength: 1 }
+output_schema:
+  type: object
+  additionalProperties: false
+  required: [text]
+  properties:
+    text: { type: string }

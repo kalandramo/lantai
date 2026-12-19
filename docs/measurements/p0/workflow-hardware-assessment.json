@@ -1,0 +1,85 @@
+{
+  "recorded_at": "2026-12-19T01:50:15+0800",
+  "purpose": "Local hardware/resource diagnostic for the existing 100k PG workflow load; not a production capacity certification.",
+  "workload": {
+    "runs": 100000,
+    "waiting_runs": 90000,
+    "executable_runs": 10000,
+    "capability_tasks": 20000,
+    "worker_concurrency": 64,
+    "task_batch": 100,
+    "scheduler_reservation": 1024,
+    "arrival_rate_runs_per_second": 0,
+    "postgres": "PostgreSQL 16.16",
+    "nats": "JetStream 2.x"
+  },
+  "host": {
+    "model": "Apple M4",
+    "logical_cpus": 10,
+    "memory_bytes": 17179869184,
+    "os": "Darwin arm64",
+    "host_cpu_busy_pct_during_test": {
+      "samples": 33,
+      "median": 88.05,
+      "max": 96.52
+    },
+    "host_cpu_busy_pct_idle_baseline": {
+      "samples": 10,
+      "median": 26.44,
+      "max": 29.76
+    }
+  },
+  "container_vm": {
+    "cpu_count": 10,
+    "memory_bytes": 8392605696,
+    "postgres_cpu_max_pct": 362.95,
+    "postgres_memory_max_mib": 1561.6,
+    "postgres_samples": 33,
+    "nats_cpu_max_pct": 13.2,
+    "nats_memory_max_mib": 21.8,
+    "nats_samples": 33
+  },
+  "performance_target": {
+    "throughput_tasks_per_second": 3000,
+    "queue_delay_p95_ms": 200,
+    "throughput_passed": false,
+    "queue_delay_p95_passed": false
+  },
+  "rounds": [
+    {
+      "throughput_tasks_per_second": 1397.5,
+      "queue_delay_p95_ms": 308.268,
+      "admission_delay_p95_ms": 9670.004,
+      "workload_seconds": 14.311,
+      "correctness_passed": true,
+      "throughput_target_passed": false,
+      "latency_target_passed": false
+    },
+    {
+      "throughput_tasks_per_second": 1538.0,
+      "queue_delay_p95_ms": 1917.225,
+      "admission_delay_p95_ms": 8319.44,
+      "workload_seconds": 13.004,
+      "correctness_passed": true,
+      "throughput_target_passed": false,
+      "latency_target_passed": false
+    },
+    {
+      "throughput_tasks_per_second": 1560.1,
+      "queue_delay_p95_ms": 652.026,
+      "admission_delay_p95_ms": 9254.296,
+      "workload_seconds": 12.819,
+      "correctness_passed": true,
+      "throughput_target_passed": false,
+      "latency_target_passed": false
+    }
+  ],
+  "median_throughput_tasks_per_second": 1538.0,
+  "median_queue_delay_p95_ms": 652.026,
+  "limitations": [
+    "Host had background load: idle-baseline CPU busy median was about 26.44%.",
+    "Only three local rounds; queue-delay P95 varied materially between rounds.",
+    "No target production hardware profile is defined, so this cannot determine production sizing or separate code limits from host contention.",
+    "Go worker ran on macOS; PostgreSQL and JetStream ran in OrbStack ARM64 Linux containers."
+  ]
+}

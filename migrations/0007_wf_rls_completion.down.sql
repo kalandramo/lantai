@@ -1,0 +1,14 @@
+DROP POLICY tenant_isolation ON wf.capability_invocations;
+ALTER TABLE wf.capability_invocations DISABLE ROW LEVEL SECURITY;
+DROP POLICY tenant_isolation ON wf.outbox;
+ALTER TABLE wf.outbox DISABLE ROW LEVEL SECURITY;
+DROP POLICY tenant_isolation ON wf.signals;
+ALTER TABLE wf.signals DISABLE ROW LEVEL SECURITY;
+DROP POLICY tenant_isolation ON wf.timers;
+ALTER TABLE wf.timers DISABLE ROW LEVEL SECURITY;
+DROP POLICY tenant_isolation ON wf.tasks;
+ALTER TABLE wf.tasks DISABLE ROW LEVEL SECURITY;
+DROP POLICY tenant_isolation ON wf.run_events;
+ALTER TABLE wf.run_events DISABLE ROW LEVEL SECURITY;
+DROP POLICY tenant_isolation ON wf.run_events_default;
+ALTER TABLE wf.run_events_default DISABLE ROW LEVEL SECURITY;

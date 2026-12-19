@@ -1,0 +1,16 @@
+app:
+    name: lantai
+    stop_timeout: 15s
+    version: v0.1.0
+logger:
+    backends:
+        - slog:
+            format: console
+            level: info
+            output_path: stdout
+          type: slog
+server:
+    grpc:
+        addr: :9092
+    http:
+        addr: :8082
