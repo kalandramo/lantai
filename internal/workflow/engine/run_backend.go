@@ -24,8 +24,15 @@ func EnsureRunBackend(ctx context.Context, db TransactionSource, runID, backend 
 		if err := store.New(tx).SetLocalTenant(ctx, ec.TenantID); err != nil {
 			return err
 		}
-		return ensureRunBackendTx(ctx, tx, runID, backend)
+		return EnsureRunBackendTx(ctx, tx, runID, backend)
 	})
+}
+
+// EnsureRunBackendTx records the immutable backend binding in a caller-owned
+// transaction. It is used when receipt creation and backend selection must
+// commit together.
+func EnsureRunBackendTx(ctx context.Context, tx pgx.Tx, runID, backend string) error {
+	return ensureRunBackendTx(ctx, tx, runID, backend)
 }
 
 // LookupRunBackend returns the persisted owner of a Run. Callers may map a

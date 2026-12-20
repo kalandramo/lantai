@@ -52,8 +52,8 @@ func (r *WorkflowBackendRouter) startTx(ctx context.Context, tx pgx.Tx, req port
 	if transactional, ok := r.backend(backend).(transactionalWorkflowBackend); ok {
 		return transactional.startTx(ctx, tx, req)
 	}
-	// Temporal owns its durable backend marker before ExecuteWorkflow. The
-	// caller's transaction still commits the channel receipt around this call.
+	// Temporal records its binding and durable start command in the caller's
+	// transaction before the external workflow submission is retried.
 	return r.backend(backend).Start(ctx, req)
 }
 

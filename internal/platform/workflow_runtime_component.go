@@ -76,6 +76,7 @@ type workflowRuntimeComponent struct {
 	worker              api.Component
 	temporalClient      temporalclient.Client
 	temporalWorker      api.Component
+	temporalStartWorker api.Component
 	temporalClientOwned bool
 	started             bool
 }
@@ -202,6 +203,7 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 	}
 	var temporalClient temporalclient.Client
 	var temporalWorker api.Component
+	var temporalStartWorker api.Component
 	var postgresBackend port.Backend
 	var temporalBackend port.Backend
 	var workflowBackend port.Backend
@@ -256,6 +258,9 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 			err = temporalWorker.Start(ctx)
 		}
 		if err != nil {
+			if temporalStartWorker != nil {
+				disposeStartupComponent(temporalStartWorker)
+			}
 			if temporalWorker != nil {
 				disposeStartupComponent(temporalWorker)
 			}
@@ -267,10 +272,43 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 			pool.Close()
 			return fmt.Errorf("platform: start Temporal worker: %w", err)
 		}
+		temporalBackendImpl, ok := temporalBackend.(*TemporalWorkflowBackend)
+		if !ok {
+			disposeStartupComponent(temporalWorker)
+			if temporalClientOwned {
+				temporalClient.Close()
+			}
+			disposeStartupComponent(worker)
+			nc.Close()
+			pool.Close()
+			return errors.New("platform: Temporal backend has an unexpected implementation")
+		}
+		temporalStartWorker, err = NewTemporalStartOutboxWorker(temporalStartOutboxConfig{
+			db: pool, backend: temporalBackendImpl, workerID: workerID,
+			pollInterval: c.cfg.PollInterval, deadline: c.cfg.WorkerDeadline,
+			batch: c.cfg.OutboxBatch, onCycleFailure: c.cfg.OnCycleFailure,
+		})
+		if err == nil {
+			err = temporalStartWorker.Start(ctx)
+		}
+		if err != nil {
+			disposeStartupComponent(temporalStartWorker)
+			disposeStartupComponent(temporalWorker)
+			if temporalClientOwned {
+				temporalClient.Close()
+			}
+			disposeStartupComponent(worker)
+			nc.Close()
+			pool.Close()
+			return fmt.Errorf("platform: start Temporal start outbox: %w", err)
+		}
 	}
 	if mode == workflowBackendModePostgres || mode == workflowBackendModeMixed {
 		postgresBackend, err = NewPostgresWorkflowBackend(pool)
 		if err != nil {
+			if temporalStartWorker != nil {
+				disposeStartupComponent(temporalStartWorker)
+			}
 			if temporalWorker != nil {
 				disposeStartupComponent(temporalWorker)
 			}
@@ -301,6 +339,9 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 		}
 		workflowBackend, err = NewWorkflowBackendRouter(pool, postgresBackend, temporalBackend, port.ExecutionBackend(defaultBackend))
 		if err != nil {
+			if temporalStartWorker != nil {
+				disposeStartupComponent(temporalStartWorker)
+			}
 			if temporalWorker != nil {
 				disposeStartupComponent(temporalWorker)
 			}
@@ -322,6 +363,9 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 			}
 		}
 		if err != nil {
+			if temporalStartWorker != nil {
+				disposeStartupComponent(temporalStartWorker)
+			}
 			if temporalWorker != nil {
 				disposeStartupComponent(temporalWorker)
 			}
@@ -335,21 +379,26 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 		}
 	}
 	c.pool, c.nats, c.worker = pool, nc, worker
-	c.temporalClient, c.temporalWorker, c.temporalClientOwned, c.started = temporalClient, temporalWorker, temporalClientOwned, true
+	c.temporalClient, c.temporalWorker, c.temporalStartWorker, c.temporalClientOwned, c.started = temporalClient, temporalWorker, temporalStartWorker, temporalClientOwned, true
 	return nil
 }
 
 func (c *workflowRuntimeComponent) Dispose(ctx context.Context) error {
 	c.mu.Lock()
 	worker, nc, pool := c.worker, c.nats, c.pool
-	temporalClient, temporalWorker, temporalClientOwned := c.temporalClient, c.temporalWorker, c.temporalClientOwned
+	temporalClient, temporalWorker, temporalStartWorker, temporalClientOwned := c.temporalClient, c.temporalWorker, c.temporalStartWorker, c.temporalClientOwned
 	c.worker, c.nats, c.pool = nil, nil, nil
-	c.temporalClient, c.temporalWorker, c.temporalClientOwned, c.started = nil, nil, false, false
+	c.temporalClient, c.temporalWorker, c.temporalStartWorker, c.temporalClientOwned, c.started = nil, nil, nil, false, false
 	c.mu.Unlock()
 	var workerErr error
 	var temporalStopDone <-chan struct{}
+	if temporalStartWorker != nil {
+		workerErr = temporalStartWorker.Dispose(ctx)
+	}
 	if temporalWorker != nil {
-		workerErr = temporalWorker.Dispose(ctx)
+		if err := temporalWorker.Dispose(ctx); workerErr == nil {
+			workerErr = err
+		}
 		if workerErr != nil {
 			if temporalComponent, ok := temporalWorker.(*TemporalWorkerComponent); ok {
 				temporalStopDone = temporalComponent.stopped()

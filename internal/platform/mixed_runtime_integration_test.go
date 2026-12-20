@@ -295,7 +295,13 @@ func TestMixedWorkflowBackendsRunTogether(t *testing.T) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	for backend, runID := range waitRuns {
-		if persisted, err := engine.LookupRunBackend(ctx, pool, runID); err != nil || persisted != string(backend) {
+		lookupCtx := execctx.MustInject(ctx, execctx.ExecContext{
+			TenantID: tenant, WorkspaceID: workspace, RunID: runID,
+			Principal: execctx.Principal{ID: "mixed-runtime", Kind: execctx.PrincipalService},
+			TraceID: "mixed-runtime-recovery-lookup-" + string(backend), PolicyVer: "mixed-runtime-policy",
+			DataClass: execctx.DataClassInternal, Deadline: time.Now().Add(time.Minute),
+		})
+		if persisted, err := engine.LookupRunBackend(lookupCtx, pool, runID); err != nil || persisted != string(backend) {
 			t.Fatalf("recovered Run %s persisted backend = %q, want %q (err=%v)", runID, persisted, backend, err)
 		}
 	}

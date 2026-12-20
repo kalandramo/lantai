@@ -1,6 +1,6 @@
 # Workflow Foundation 验收契约
 
-状态：**已决定但未完成**。控制面路由已实现；Temporal receipt 原子性、生产恢复和生产装配仍是后续门禁。
+状态：**已实现**。控制面路由和 Temporal start outbox 已实现；容器级崩溃恢复与生产装配仍需按下列门禁执行。
 
 对应规格：[`spec/spec/workflow-foundation.md`](../spec/workflow-foundation.md)
 
@@ -14,13 +14,14 @@
 | WF-04 | 全仓构建、vet、race、lint 与仓库门禁通过 | `make build vet structure-check dep-check tenant-isolation-check capability-lint lint test` |
 | WF-05 | 从空 PG16 数据库迁移并完成工作流/平台集成验收 | `make test-containers` |
 | WF-06 | 真实 workflow-engine 进程由 AppSpec/Bald 启动并在重启后恢复两类 Run | `make workflow-engine-process-containers`；需要 Docker、Temporal、PG16、JetStream，以及验收脚本所声明的环境 |
+| WF-07 | Temporal receipt 提交后由 start outbox 可重试提交，重复启动保持同一 Run ID | `go test ./internal/platform -run 'TemporalWorkflowBackend|WorkflowBackendRouter' -count=1`；容器环境再执行 WF-05/WF-06 |
 
 当前证据覆盖本地和一次性容器环境。它不自动证明生产 Temporal HA、私有化运维、真实飞书平台或生产 Capability Broker 装配。
 
 ## 失败和边界场景
 
 - 未找到历史绑定时，控制操作必须回退到 PostgreSQL；跨租户查找不能看到另一租户的绑定。
-- Temporal 的 `ExecuteWorkflow` 是 PostgreSQL 事务外部调用；这条路径当前只能通过稳定 Run ID、不可变绑定和幂等启动抑制重复，不能宣称 receipt 与 Temporal 启动原子提交。
+- Temporal 的 `ExecuteWorkflow` 是 PostgreSQL 事务外部调用；receipt 事务持久化 start outbox command，worker 以 lease 和稳定 Run ID 至少一次重试。它提供崩溃恢复和幂等启动语义，不宣称跨 PostgreSQL 与 Temporal 的单一提交。
 
 ## 证据
 
