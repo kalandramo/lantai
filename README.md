@@ -14,6 +14,7 @@ make structure-check
 make dep-check
 make tenant-isolation-check
 make capability-lint
+make vet
 make lint
 make test
 ```
@@ -30,4 +31,4 @@ make test-containers
 
 PostgreSQL Worker 与 Temporal Worker 可以在 mixed 模式同时运行，Run 的执行后端绑定持久化在 `wf.run_backends`，后续控制操作按绑定路由。该能力的规格和验收入口见 [`spec/spec/workflow-foundation.md`](spec/spec/workflow-foundation.md) 与 [`spec/acceptance/workflow-foundation.md`](spec/acceptance/workflow-foundation.md)。
 
-生产 Capability Broker 装配、真实飞书应用联调以及部分沙箱生产门禁仍按现有变更文档标注为未完成或未验证。
+真实飞书私聊长连接到 Go ingress、receipt、outbox 和本地无副作用 Flow/Trigger Run 已完成验证；生产 Capability Broker 装配、生产 S3/Vault、生产 Flow/Trigger 与卡片动作令牌注入，以及 Webhook 公网验证仍未完成或未验证。

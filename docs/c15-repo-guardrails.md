@@ -93,6 +93,12 @@ lantai/
 │   └── compose/                    # 开发模式 docker-compose（PG、NATS、对象存储）
 ├── schemas/                        # JSON Schema：DSL、AgentDef output_schema、表单
 ├── docs/                           # 本文档体系（A/B/C/D/E 全部 markdown）
+├── spec/                           # 工程契约：idea/spec/acceptance/adr/logs
+│   ├── idea/
+│   ├── spec/
+│   ├── acceptance/
+│   ├── adr/
+│   └── logs/
 └── test/
     ├── chaos/                      # 崩溃注入、10 万 Run 压测程序
     └── e2e/                        # 场景 A/B/C 端到端用例
@@ -100,7 +106,7 @@ lantai/
 
 ### 1.2 这张目录树的强制性
 
-- 新建顶层目录必须走 A5 变更单，L2 起评审。
+- 新建顶层目录必须走 A5 变更单，L2 起评审。`spec/` 已由 P0-CR-33 登记为工程契约目录；其下五个职责目录不得混用。
 - `internal/<domain>` 下的子目录划分**是契约的一部分**：新增子目录可以（L2），但不能把 `engine` 的职责塞进 `interpreter`（那是 L3，破坏纯函数边界）。
 - `internal/bootstrap/` 是 bald `gen app` 的生成产物（owned 文件，manifest 内 `DO NOT EDIT`），禁止手改；改 `appspec.json` 后用 `bald gen app --adopt` 重新生成，`--check` 必须零差异。**在 bald 的 R-2（`layout.apiserver_dir` 路径穿越未修复）关闭前，生成后必须人工看 diff，不得直接信任 `--check` 通过。**
 - 任何 PR 如果在非上述目录新建 `.go` 文件（例如仓库根直接放业务代码、在 `cmd/` 里写业务逻辑），CI 的目录结构检查（第 7.2 节）直接拒绝。

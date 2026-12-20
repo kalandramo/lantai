@@ -18,17 +18,28 @@ func (routerDB) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) {
 }
 
 type recordingWorkflowBackend struct {
-	starts []port.StartRequest
+	starts    []port.StartRequest
+	signals   []port.Signal
+	cancels   []string
+	queries   []port.RunID
+	queryView port.RunView
 }
 
 func (b *recordingWorkflowBackend) Start(_ context.Context, req port.StartRequest) (port.RunID, error) {
 	b.starts = append(b.starts, req)
 	return req.RunID, nil
 }
-func (*recordingWorkflowBackend) Signal(context.Context, port.RunID, port.Signal) error { return nil }
-func (*recordingWorkflowBackend) Cancel(context.Context, port.RunID, string) error      { return nil }
-func (*recordingWorkflowBackend) Query(context.Context, port.RunID) (port.RunView, error) {
-	return port.RunView{}, nil
+func (b *recordingWorkflowBackend) Signal(_ context.Context, _ port.RunID, signal port.Signal) error {
+	b.signals = append(b.signals, signal)
+	return nil
+}
+func (b *recordingWorkflowBackend) Cancel(_ context.Context, _ port.RunID, reason string) error {
+	b.cancels = append(b.cancels, reason)
+	return nil
+}
+func (b *recordingWorkflowBackend) Query(_ context.Context, runID port.RunID) (port.RunView, error) {
+	b.queries = append(b.queries, runID)
+	return b.queryView, nil
 }
 
 func TestWorkflowBackendRouterRoutesExplicitBackend(t *testing.T) {

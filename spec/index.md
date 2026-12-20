@@ -21,6 +21,8 @@
 - [`adr/`](adr/)：架构取舍；已有 ADR 等价物先链接到 `docs/changes/`。
 - [`logs/`](logs/)：需要长期保留的工作记录。
 
+当前新增决策：[`workflow-backend-receipt-atomicity.md`](adr/workflow-backend-receipt-atomicity.md)。工程契约目录由 [`P0-CR-33-project-contract-layout.md`](../docs/changes/P0-CR-33-project-contract-layout.md) 登记。
+
 ## 状态词
 
 - **已实现并验证**：有代码和可复现的测试或人工步骤证据。

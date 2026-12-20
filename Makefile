@@ -35,6 +35,10 @@ lint: structure-check dep-check
 test:
 	$(GO) test ./... -race -count=1
 
+.PHONY: vet
+vet:
+	$(GO) vet ./...
+
 # 使用独立、已迁移的 PG16 测试库；缺少连接或服务不可用必须失败（B1 R-GATE3）。
 .PHONY: test-integration
 .PHONY: test-containers
