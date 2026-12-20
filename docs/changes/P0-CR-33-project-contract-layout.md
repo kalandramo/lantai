@@ -11,7 +11,7 @@ C15 原有目录树只列出 docs/，而仓库已经需要长期规格、验收�
 1. 将 spec/ 登记为工程契约顶层目录，并固定 idea、spec、acceptance、adr、logs 五个职责目录。
 2. AGENTS.md 只保留跨任务稳定的归属和边界；具体规格、验收、ADR 和长期工作记录各自落在对应目录。
 3. docs/ 继续保存架构、变更、历史事实以及面向用户和贡献者的交付文档；本变更不移动或删除现有 docs 原文。
-4. 迁移前先维护 spec/logs/docs-migration-plan.md 的逐文件、逐页面决定。任何物理移动必须在该表记录目标、反向链接和人工复核结果。
+4. 迁移前在同一变更的 PR 或审计记录中登记逐文件、逐页面决定。任何物理移动必须记录目标、反向链接和人工复核结果。
 
 ## 影响
 
@@ -22,4 +22,3 @@ C15 原有目录树只列出 docs/，而仓库已经需要长期规格、验收�
 - [`AGENTS.md`](../../AGENTS.md)
 - [`docs/c15-repo-guardrails.md`](../c15-repo-guardrails.md)
 - [`spec/index.md`](../../spec/index.md)
-- [`spec/logs/docs-migration-plan.md`](../../spec/logs/docs-migration-plan.md)
