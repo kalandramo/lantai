@@ -35,7 +35,8 @@ func customOptions(role string) []app.Option {
 			// and Feishu identity settings across role processes. Keep those business
 			// sections declared here so Bald's env-layer strict contract does not reject
 			// valid settings before the worker can start.
-			app.StrictContract("db", "feishu", "internal", "nats", "tenant", "temporal", "workspace"),
+			app.StrictContract("db", "feishu", "internal", "nats", "tenant", "temporal", "workflow.engine", "workspace"),
+			api.WithUnimplementedSegments("workflow"),
 			api.WithGRPCOptionsContract(newGRPCChain),
 			app.WithGRPC(func(server *grpc.Server) {
 				triggerv1.RegisterWorkflowTriggerServiceServer(server, triggerService)

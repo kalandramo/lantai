@@ -107,8 +107,8 @@ require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0
-	github.com/kalandramo/bald v0.83.0
-	github.com/kalandramo/bald/bconf v0.36.1
+	github.com/kalandramo/bald v0.85.1
+	github.com/kalandramo/bald/bconf v0.36.3
 	github.com/nats-io/nats.go v1.56.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/spf13/cobra v1.10.2
