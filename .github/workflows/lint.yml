@@ -18,4 +18,4 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.15.0
-          install-mode: goinstall   # 用 setup-go 装好的 Go 1.27.1 编译，避开预编译包的 Go 1.25
+          install-mode: goinstall   # 用 setup-go 装好的 Go 1.27.5 编译，避开预编译包的 Go 1.25
