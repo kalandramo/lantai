@@ -119,6 +119,8 @@ func (it *Interpreter) Next(s State, ev Event, f *Flow) (Transition, error) {
 		err = it.onSignalReceived(&ns, ev, f, b)
 	case EvRunCancelled:
 		err = it.onRunCancelled(&ns, ev, b)
+	case EvAgentStep:
+		err = it.onAgentStep(s, ev)
 	default:
 		err = fmt.Errorf("%w: 未知事件类型 %q", ErrUnexpectedEvent, ev.Kind)
 	}
@@ -126,6 +128,22 @@ func (it *Interpreter) Next(s State, ev Event, f *Flow) (Transition, error) {
 		return Transition{}, err
 	}
 	return Transition{State: ns, Commands: b.cmds}, nil
+}
+
+func (it *Interpreter) onAgentStep(state State, ev Event) error {
+	if state.Status != StatusRunning || ev.NodeID != state.NodeID || ev.Attempt != state.Attempt || !json.Valid(ev.AgentStep) {
+		return fmt.Errorf("%w: invalid agent.step for active node", ErrUnexpectedEvent)
+	}
+	var payload struct {
+		NodeID        string `json:"node_id"`
+		Attempt       int    `json:"attempt"`
+		Step          int    `json:"step"`
+		SchemaVersion int    `json:"schema_version"`
+	}
+	if err := json.Unmarshal(ev.AgentStep, &payload); err != nil || payload.NodeID != ev.NodeID || payload.Attempt != ev.Attempt || payload.Step < 1 || payload.SchemaVersion != 1 {
+		return fmt.Errorf("%w: malformed agent.step payload", ErrUnexpectedEvent)
+	}
+	return nil
 }
 
 // Fold 依次应用一串事件，返回最终状态与全部命令。
@@ -597,6 +615,14 @@ func (it *Interpreter) enter(ns *State, f *Flow, nodeID string, attempt int, ev 
 		})
 		return nil
 
+	case NodeAgent:
+		ns.Status = StatusRunning
+		b.add(&InvokeAgent{
+			NodeID: n.ID, Attempt: attempt, Agent: n.Agent, Input: cloneRaw(n.Input),
+			OutputSchema: n.OutputSchema, Budget: n.AgentBudget, Deadline: deadline,
+		})
+		return nil
+
 	case NodeSwitch:
 		return it.enterSwitch(ns, f, n, attempt, ev, b, depth)
 
@@ -825,6 +851,9 @@ func persistedEventType(kind EventKind) string {
 // eventPayload emits the versioned C10 representation. Readers still accept the
 // pre-C10 payloads already present in wf.run_events; those rows are never rewritten.
 func eventPayload(ev Event, state State) json.RawMessage {
+	if ev.Kind == EvAgentStep {
+		return cloneRaw(ev.AgentStep)
+	}
 	nodeID := ev.NodeID
 	if nodeID == "" {
 		nodeID = state.NodeID
@@ -1031,6 +1060,15 @@ func DecodeRunEvent(kind string, schemaVersion int, seq int64, occurredAt time.T
 		if raw, ok := fields[data]; ok {
 			ev.SignalPayload = cloneRaw(raw)
 		}
+	case string(EvAgentStep):
+		ev.Kind = EvAgentStep
+		if err := get("node_id", &ev.NodeID); err != nil {
+			return Event{}, err
+		}
+		if err := get("attempt", &ev.Attempt); err != nil {
+			return Event{}, err
+		}
+		ev.AgentStep = cloneRaw(payload)
 	case "run.cancelled":
 		ev.Kind = EvRunCancelled
 		if err := get("reason", &ev.Reason); err != nil {

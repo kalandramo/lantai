@@ -11,6 +11,7 @@ func TestMarshalCommandsRoundTripForDurableBackend(t *testing.T) {
 	commands := []Command{
 		&AppendRunEvent{Seq: 2, EventKind: EvNodeSucceeded, OccurredAt: time.Unix(200, 0), Payload: json.RawMessage(`{"ok":true}`)},
 		&InvokeCapability{NodeID: "step", Attempt: 1, Capability: "echo@1", IdempotencyKey: "run/step", Input: json.RawMessage(`{"value":1}`)},
+		&InvokeAgent{NodeID: "review", Attempt: 1, Agent: "reviewer@3", Input: json.RawMessage(`{}`), OutputSchema: "review-v1", Budget: AgentBudget{MaxSteps: 4, MaxTokens: 500}},
 		&ScheduleTimer{TimerID: "timer-1", FireAt: time.Unix(300, 0), NodeID: "step", Attempt: 1, Purpose: "retry"},
 	}
 	encoded, err := MarshalCommands(commands)
@@ -55,6 +56,30 @@ func TestVersionedNodeEventUsesC10FieldsAndDecodes(t *testing.T) {
 	}
 	if decoded.Kind != event.Kind || decoded.NodeID != "review" || decoded.Attempt != 2 || string(decoded.Output) != string(event.Output) {
 		t.Fatalf("decoded event mismatch: %+v", decoded)
+	}
+}
+
+func TestAgentStepPersistsAndReplaysAsNoopEvent(t *testing.T) {
+	flow, err := NewFlow("agent", 1, "review", []Node{{ID: "review", Type: NodeAgent, Agent: "reviewer@1", OutputSchema: "result-v1", Next: "done"}, {ID: "done", Type: NodeEnd}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := New(nil)
+	state := State{RunID: "run", TenantID: "tenant", WorkspaceID: "workspace", FlowName: "agent", FlowVersion: 1, Status: StatusRunning, NodeID: "review", Attempt: 1}
+	raw := json.RawMessage(`{"schema_version":1,"node_id":"review","attempt":1,"step":1,"model":"fake","blob_ref":"","tokens_in":1,"tokens_out":1,"cost_micro_cny":1,"outcome":"succeeded"}`)
+	tr, err := it.Next(state, Event{Seq: 1, Kind: EvAgentStep, OccurredAt: time.Unix(1, 0), NodeID: "review", Attempt: 1, AgentStep: raw}, flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.State.Seq != 1 || len(tr.Commands) != 1 {
+		t.Fatalf("unexpected transition: %+v", tr)
+	}
+	decoded, err := DecodeRunEvent("agent.step", 1, 1, time.Unix(1, 0), raw, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Kind != EvAgentStep || string(decoded.AgentStep) != string(raw) {
+		t.Fatalf("unexpected decoded event: %+v", decoded)
 	}
 }
 

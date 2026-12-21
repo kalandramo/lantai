@@ -46,6 +46,30 @@ type AudChainHead struct {
 	LastHash []byte      `json:"last_hash"`
 }
 
+type ChFileDownload struct {
+	TenantID        pgtype.UUID        `json:"tenant_id"`
+	EventID         pgtype.UUID        `json:"event_id"`
+	MessageID       string             `json:"message_id"`
+	FileIndex       int32              `json:"file_index"`
+	FileKey         string             `json:"file_key"`
+	Filename        string             `json:"filename"`
+	Mime            string             `json:"mime"`
+	ExpectedBytes   int64              `json:"expected_bytes"`
+	Status          string             `json:"status"`
+	ObjectID        pgtype.Text        `json:"object_id"`
+	ObjectUri       pgtype.Text        `json:"object_uri"`
+	EncryptionKeyID pgtype.Text        `json:"encryption_key_id"`
+	Sha256          []byte             `json:"sha256"`
+	SizeBytes       pgtype.Int8        `json:"size_bytes"`
+	ErrorCode       pgtype.Text        `json:"error_code"`
+	Attempts        int32              `json:"attempts"`
+	NextAttemptAt   pgtype.Timestamptz `json:"next_attempt_at"`
+	LeaseOwner      pgtype.Text        `json:"lease_owner"`
+	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
 type ChIdentityBinding struct {
 	TenantID       pgtype.UUID        `json:"tenant_id"`
 	Channel        string             `json:"channel"`
@@ -74,6 +98,7 @@ type ChTriggerOutbox struct {
 	LeaseUntil    pgtype.Timestamptz `json:"lease_until"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	DeliveredAt   pgtype.Timestamptz `json:"delivered_at"`
+	ReadyAt       pgtype.Timestamptz `json:"ready_at"`
 }
 
 type CpAgentDef struct {
@@ -226,6 +251,21 @@ type CpWorkspace struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type WfCapabilityBudgetCharge struct {
+	ChargeID       pgtype.UUID        `json:"charge_id"`
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	RunID          pgtype.UUID        `json:"run_id"`
+	Capability     string             `json:"capability"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	InputHash      []byte             `json:"input_hash"`
+	PrincipalID    string             `json:"principal_id"`
+	PolicyVer      string             `json:"policy_ver"`
+	ReservedMs     int64              `json:"reserved_ms"`
+	LeaseUntil     pgtype.Timestamptz `json:"lease_until"`
+	FencingToken   int64              `json:"fencing_token"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
 type WfCapabilityInvocation struct {
 	TenantID       pgtype.UUID        `json:"tenant_id"`
 	Capability     string             `json:"capability"`
@@ -234,6 +274,36 @@ type WfCapabilityInvocation struct {
 	Result         []byte             `json:"result"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+}
+
+type WfCapabilityInvocationLedger struct {
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	RunID          pgtype.UUID        `json:"run_id"`
+	Capability     string             `json:"capability"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	InputHash      []byte             `json:"input_hash"`
+	PrincipalID    string             `json:"principal_id"`
+	PolicyVer      string             `json:"policy_ver"`
+	LeaseUntil     pgtype.Timestamptz `json:"lease_until"`
+	FencingToken   int64              `json:"fencing_token"`
+	Result         []byte             `json:"result"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type WfCapabilityRunCallCount struct {
+	TenantID   pgtype.UUID `json:"tenant_id"`
+	RunID      pgtype.UUID `json:"run_id"`
+	Capability string      `json:"capability"`
+	CallCount  int64       `json:"call_count"`
+}
+
+type WfCapabilityTenantRateBucket struct {
+	TenantID        pgtype.UUID        `json:"tenant_id"`
+	Capability      string             `json:"capability"`
+	AvailableTokens pgtype.Numeric     `json:"available_tokens"`
+	RefilledAt      pgtype.Timestamptz `json:"refilled_at"`
 }
 
 type WfCardActionUse struct {
@@ -307,6 +377,25 @@ type WfRun struct {
 	ExecutionContext []byte             `json:"execution_context"`
 }
 
+type WfRunBackend struct {
+	TenantID         pgtype.UUID        `json:"tenant_id"`
+	RunID            pgtype.UUID        `json:"run_id"`
+	ExecutionBackend string             `json:"execution_backend"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+type WfRunBudgetBalance struct {
+	TenantID              pgtype.UUID        `json:"tenant_id"`
+	RunID                 pgtype.UUID        `json:"run_id"`
+	RemainingTokens       int64              `json:"remaining_tokens"`
+	RemainingCostMicroCny int64              `json:"remaining_cost_micro_cny"`
+	RemainingCalls        int64              `json:"remaining_calls"`
+	RemainingMs           int64              `json:"remaining_ms"`
+	Version               int64              `json:"version"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+}
+
 type WfRunEvent struct {
 	TenantID      pgtype.UUID        `json:"tenant_id"`
 	RunID         pgtype.UUID        `json:"run_id"`
@@ -354,6 +443,20 @@ type WfTask struct {
 	LeaseOwner   pgtype.Text        `json:"lease_owner"`
 	LeaseUntil   pgtype.Timestamptz `json:"lease_until"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type WfTemporalStartOutbox struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	RunID         pgtype.UUID        `json:"run_id"`
+	Request       []byte             `json:"request"`
+	RequestHash   []byte             `json:"request_hash"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
+	LeaseOwner    pgtype.Text        `json:"lease_owner"`
+	LeaseUntil    pgtype.Timestamptz `json:"lease_until"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	LastError     pgtype.Text        `json:"last_error"`
 }
 
 type WfTimer struct {

@@ -11,7 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kalandramo/bald/api"
+	agentruntime "github.com/kalandramo/lantai/internal/agent/runtime"
 	"github.com/kalandramo/lantai/internal/capability/broker"
+	"github.com/kalandramo/lantai/internal/workflow/engine"
 	"github.com/kalandramo/lantai/internal/workflow/port"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -40,6 +42,8 @@ type WorkflowRuntimeConfig struct {
 	WorkerDeadline      time.Duration
 	CapabilityBroker    broker.Broker
 	CapabilityProviders broker.Providers
+	AgentRuntime        *agentruntime.Runtime
+	ResolveAgent        engine.AgentDefinitionResolver
 	// TemporalHostPort enables Temporal when the selected mode is temporal or
 	// mixed. Mixed mode starts both workers and routes each Run once.
 	TemporalHostPort       string
@@ -199,7 +203,8 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 			DB: pool, Publisher: publisher, WorkerID: workerID,
 			PolicyVersion: c.cfg.PolicyVersion, Concurrency: c.cfg.Concurrency,
 			CapabilityBroker: capabilityBroker,
-			PollInterval:     c.cfg.PollInterval, Deadline: c.cfg.WorkerDeadline,
+			AgentRuntime:     c.cfg.AgentRuntime, ResolveAgent: c.cfg.ResolveAgent,
+			PollInterval: c.cfg.PollInterval, Deadline: c.cfg.WorkerDeadline,
 			TenantBatch: c.cfg.TenantBatch, OutboxBatch: c.cfg.OutboxBatch,
 			OnCycleFailure: c.cfg.OnCycleFailure, OnTaskScheduled: c.cfg.OnTaskScheduled,
 		})

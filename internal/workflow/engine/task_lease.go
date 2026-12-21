@@ -128,6 +128,12 @@ func ApplyTaskTransition(ctx context.Context, db TransactionSource, lease TaskLe
 		event.NodeID != ec.NodeID || event.Attempt != ec.Attempt {
 		return ErrTaskTransitionMismatch
 	}
+	for _, command := range tr.Commands {
+		step, ok := command.(*interpreter.AppendRunEvent)
+		if ok && step.EventKind == interpreter.EvAgentStep && (step.NodeID != ec.NodeID || step.Attempt != ec.Attempt) {
+			return ErrTaskTransitionMismatch
+		}
+	}
 	return withTaskLease(ctx, db, lease, func(tx pgx.Tx, p store.CompleteTaskParams) error {
 		rows, err := store.New(tx).CompleteTask(ctx, p)
 		if err != nil {

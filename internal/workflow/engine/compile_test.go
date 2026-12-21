@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -88,6 +89,76 @@ func TestCompileCapabilityFields(t *testing.T) {
 	}
 	if got["url"] != "https://x" {
 		t.Fatalf("input 内容错误: %s", n.Input)
+	}
+}
+
+func TestCompileAgentNodeBudgetAndSchema(t *testing.T) {
+	src := `
+apiVersion: flow/v1
+kind: Flow
+metadata: {name: agent-demo, version: 1}
+triggers: [{id: manual, type: manual, start: review}]
+nodes:
+  - id: review
+    type: agent
+    agent: reviewer@3
+    input: {document: "{{ inputs.document }}"}
+    output_schema: review-result-v1
+    timeout: 2m
+    budget: {max_steps: 8, max_tokens: 12000, max_cost_cny: 2.5, timeout: 90s}
+    on_failure: {goto: done}
+    next: route
+  - id: route
+    type: switch
+    default: done
+  - id: done
+    type: end
+`
+	ir, err := Compile(parseFlow(t, src), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, ok := ir.Node("review")
+	if !ok || node.Type != interpreter.NodeAgent || node.Agent != "reviewer@3" || node.OutputSchema != "review-result-v1" {
+		t.Fatalf("Agent node fields were not compiled: %+v", node)
+	}
+	if node.AgentBudget.MaxSteps != 8 || node.AgentBudget.MaxTokens != 12000 || node.AgentBudget.MaxCostMicroCNY != 2_500_000 || node.AgentBudget.Timeout != 90*time.Second {
+		t.Fatalf("Agent budget was not compiled: %+v", node.AgentBudget)
+	}
+}
+
+func TestPinnedAgentVersionsSnapshot(t *testing.T) {
+	flow, err := interpreter.NewFlow("agents", 1, "a", []interpreter.Node{
+		{ID: "a", Type: interpreter.NodeAgent, Agent: "reviewer@3"},
+		{ID: "b", Type: interpreter.NodeAgent, Agent: "classifier@7"},
+		{ID: "done", Type: interpreter.NodeEnd},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pinnedAgentVersions(flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "{\"classifier\":7,\"reviewer\":3}" {
+		t.Fatalf("unexpected Run version snapshot: %s", got)
+	}
+}
+
+func TestCostCNYToMicroRoundsUpAndRejectsInvalid(t *testing.T) {
+	for _, tc := range []struct {
+		cny  float64
+		want int64
+	}{{1, 1_000_000}, {0.0000001, 1}, {1.25, 1_250_000}} {
+		got, err := costCNYToMicro(tc.cny)
+		if err != nil || got != tc.want {
+			t.Fatalf("costCNYToMicro(%v)=%d,%v want %d", tc.cny, got, err, tc.want)
+		}
+	}
+	for _, bad := range []float64{0, -1, math.Inf(1), math.NaN()} {
+		if _, err := costCNYToMicro(bad); err == nil {
+			t.Fatalf("invalid cost %v accepted", bad)
+		}
 	}
 }
 

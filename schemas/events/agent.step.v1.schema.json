@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "node_id", "attempt", "step", "model", "blob_ref", "tokens_in", "tokens_out", "cost_micro_cny", "content_hash", "outcome"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "node_id": {"type": "string", "minLength": 1},
+    "attempt": {"type": "integer", "minimum": 1},
+    "step": {"type": "integer", "minimum": 1},
+    "model": {"type": "string", "minLength": 1, "maxLength": 128},
+    "blob_ref": {"type": "string"},
+    "tokens_in": {"type": "integer", "minimum": 0},
+    "tokens_out": {"type": "integer", "minimum": 0},
+    "cost_micro_cny": {"type": "integer", "minimum": 0},
+    "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "tool_calls": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["capability", "outcome"], "properties": {"capability": {"type": "string"}, "outcome": {"type": "string"}, "audit_ref": {"type": "string"}}}},
+    "outcome": {"enum": ["tools_invoked", "tool_not_allowed", "tool_failed", "output_invalid", "output_schema_invalid", "succeeded"]}
+  }
+}

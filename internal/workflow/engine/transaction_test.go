@@ -70,6 +70,20 @@ func TestApplyTaskTransitionRejectsUnrelatedEvent(t *testing.T) {
 	}
 }
 
+func TestApplyTaskTransitionAcceptsAgentStepPrefix(t *testing.T) {
+	ec := execctx.ExecContext{TenantID: "a2000000-0000-4000-8000-000000000001", WorkspaceID: "b3000000-0000-4000-8000-000000000002", RunID: "c4000000-0000-4000-8000-000000000003", NodeID: "review", Attempt: 1, Principal: execctx.Principal{ID: "worker", Kind: execctx.PrincipalService}, TraceID: "trace", PolicyVer: "policy-1", DataClass: execctx.DataClassInternal, Deadline: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+	ctx := execctx.MustInject(t.Context(), ec)
+	state := interpreter.State{TenantID: ec.TenantID, WorkspaceID: ec.WorkspaceID, RunID: ec.RunID}
+	tr := interpreter.Transition{State: state, Commands: []interpreter.Command{
+		&interpreter.AppendRunEvent{EventKind: interpreter.EvAgentStep, NodeID: ec.NodeID, Attempt: ec.Attempt},
+		&interpreter.AppendRunEvent{EventKind: interpreter.EvNodeSucceeded, NodeID: ec.NodeID, Attempt: ec.Attempt},
+	}}
+	if _, err := firstTransitionEvent(tr); err != nil {
+		t.Fatal(err)
+	}
+	_ = ctx
+}
+
 func TestReceiveSignalRejectsMissingIdentityAndInvalidInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, dedup, payload string

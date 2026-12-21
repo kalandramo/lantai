@@ -258,11 +258,11 @@ func (q *Queries) HasTimelyHumanTaskAction(ctx context.Context, arg HasTimelyHum
 
 const insertRun = `-- name: InsertRun :exec
 INSERT INTO wf.runs (
-  tenant_id, run_id, workspace_id, flow_id, flow_version, policy_ver,
+  tenant_id, run_id, workspace_id, flow_id, flow_version, agent_versions, policy_ver,
   execution_context, state, context, trigger_id, principal, created_at, updated_at
 ) VALUES (
-  $1, $2, $3, $4, $5, $6,
-  $7, 'Pending', $8, $9, $10, $11, $11
+  $1, $2, $3, $4, $5, $6, $7,
+  $8, 'Pending', $9, $10, $11, $12, $12
 )
 `
 
@@ -272,6 +272,7 @@ type InsertRunParams struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	FlowID           pgtype.UUID        `json:"flow_id"`
 	FlowVersion      int64              `json:"flow_version"`
+	AgentVersions    []byte             `json:"agent_versions"`
 	PolicyVer        string             `json:"policy_ver"`
 	ExecutionContext []byte             `json:"execution_context"`
 	Context          []byte             `json:"context"`
@@ -287,6 +288,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 		arg.WorkspaceID,
 		arg.FlowID,
 		arg.FlowVersion,
+		arg.AgentVersions,
 		arg.PolicyVer,
 		arg.ExecutionContext,
 		arg.Context,
@@ -404,7 +406,7 @@ func (q *Queries) ListRunEventsForReplay(ctx context.Context, arg ListRunEventsF
 }
 
 const loadRunForTask = `-- name: LoadRunForTask :one
-SELECT context, version, last_event_seq, flow_version, workspace_id, state, policy_ver, principal, execution_context
+SELECT context, version, last_event_seq, flow_version, workspace_id, state, policy_ver, principal, execution_context, agent_versions
   FROM wf.runs
  WHERE tenant_id = $1
    AND run_id = $2
@@ -425,6 +427,7 @@ type LoadRunForTaskRow struct {
 	PolicyVer        string      `json:"policy_ver"`
 	Principal        []byte      `json:"principal"`
 	ExecutionContext []byte      `json:"execution_context"`
+	AgentVersions    []byte      `json:"agent_versions"`
 }
 
 func (q *Queries) LoadRunForTask(ctx context.Context, arg LoadRunForTaskParams) (LoadRunForTaskRow, error) {
@@ -440,6 +443,7 @@ func (q *Queries) LoadRunForTask(ctx context.Context, arg LoadRunForTaskParams) 
 		&i.PolicyVer,
 		&i.Principal,
 		&i.ExecutionContext,
+		&i.AgentVersions,
 	)
 	return i, err
 }

@@ -115,6 +115,7 @@ var (
 
 // queueCapability 是能力调用的任务队列名。
 const queueCapability = "capability"
+const queueAgent = "agent"
 
 // Apply 把一次状态转换完整落库。
 //
@@ -300,9 +301,38 @@ func (a *Applier) applyOne(
 	case *interpreter.InvokeCapability:
 		return a.invokeCapability(ctx, tenantID, runID, st, c, at)
 
+	case *interpreter.InvokeAgent:
+		return a.invokeAgent(ctx, tenantID, runID, st, c, at)
+
 	default:
 		return fmt.Errorf("%w: %s", ErrUnknownCommand, cmd.Kind())
 	}
+}
+
+func (a *Applier) invokeAgent(ctx context.Context, tenantID, runID pgtype.UUID, st interpreter.State, c *interpreter.InvokeAgent, at time.Time) error {
+	if c.Agent == "" || c.OutputSchema == "" || c.Budget.MaxSteps < 1 || c.Budget.MaxSteps > 100 || c.Budget.MaxTokens < 1 || c.Budget.MaxCostMicroCNY < 1 || c.Budget.Timeout <= 0 {
+		return fmt.Errorf("engine: invalid Agent invocation")
+	}
+	if !a.enqueueCapabilityTasks {
+		return nil
+	}
+	payload, err := json.Marshal(map[string]any{
+		"node_id": c.NodeID, "attempt": c.Attempt, "agent": c.Agent,
+		"input": orNullJSON(c.Input), "output_schema": c.OutputSchema,
+		"budget": c.Budget, "deadline": c.Deadline,
+	})
+	if err != nil {
+		return err
+	}
+	attempt, err := attempt32(c.Attempt)
+	if err != nil {
+		return err
+	}
+	return a.q.EnqueueTask(ctx, store.EnqueueTaskParams{
+		TaskID: uuidOf(taskUUID(st.RunID, c.NodeID, c.Attempt)), TenantID: tenantID, RunID: runID,
+		NodeID: c.NodeID, Attempt: attempt, Queue: queueAgent, Payload: payload,
+		RunAt: ts(at), CreatedAt: ts(at),
+	})
 }
 
 // invokeCapability 是三写（CR-24），缺一不可：

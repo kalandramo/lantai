@@ -83,14 +83,22 @@ func firstTransitionEvent(tr interpreter.Transition) (*interpreter.AppendRunEven
 	if len(tr.Commands) == 0 {
 		return nil, ErrTaskTransitionMismatch
 	}
-	event, ok := tr.Commands[0].(*interpreter.AppendRunEvent)
-	if !ok || event == nil {
-		return nil, ErrTaskTransitionMismatch
-	}
-	for _, command := range tr.Commands[1:] {
-		if _, ok := command.(*interpreter.AppendRunEvent); ok {
+	var terminal *interpreter.AppendRunEvent
+	for _, command := range tr.Commands {
+		event, ok := command.(*interpreter.AppendRunEvent)
+		if !ok {
+			continue
+		}
+		if event.EventKind == interpreter.EvAgentStep && terminal == nil {
+			continue
+		}
+		if terminal != nil {
 			return nil, ErrTaskTransitionMismatch
 		}
+		terminal = event
 	}
-	return event, nil
+	if terminal == nil {
+		return nil, ErrTaskTransitionMismatch
+	}
+	return terminal, nil
 }

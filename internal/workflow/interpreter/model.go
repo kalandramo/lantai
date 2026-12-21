@@ -132,6 +132,7 @@ const (
 	EvRunCancelled   EventKind = "run.cancelled"
 	EvTaskCompleted  EventKind = "task.completed"  // 人工任务审批完成
 	EvSignalReceived EventKind = "signal.received" // 外部信号到达
+	EvAgentStep      EventKind = "agent.step"
 )
 
 // Event 是驱动状态机的唯一输入。OccurredAt 由引擎在落库时盖戳，
@@ -167,6 +168,7 @@ type Event struct {
 	SignalID      string          `json:"signal_id,omitempty"`      // signal.received：wf.signals.signal_id 字符串
 	DedupKey      string          `json:"dedup_key,omitempty"`      // signal.received
 	SignalPayload json.RawMessage `json:"signal_payload,omitempty"` // signal.received
+	AgentStep     json.RawMessage `json:"agent_step,omitempty"`
 }
 
 // PersistedEvent is the immutable event row projection consumed by replay.
@@ -246,6 +248,20 @@ type InvokeCapability struct {
 }
 
 func (InvokeCapability) Kind() string { return "invoke_capability" }
+
+// InvokeAgent schedules a bounded Agent activity. The Agent reference is
+// resolved against the immutable version map captured by the Run.
+type InvokeAgent struct {
+	NodeID       string          `json:"node_id"`
+	Attempt      int             `json:"attempt"`
+	Agent        string          `json:"agent"`
+	Input        json.RawMessage `json:"input,omitempty"`
+	OutputSchema string          `json:"output_schema"`
+	Budget       AgentBudget     `json:"budget"`
+	Deadline     time.Time       `json:"deadline,omitempty"`
+}
+
+func (InvokeAgent) Kind() string { return "invoke_agent" }
 
 // ScheduleTimer 写 wf.timers。TimerID 由确定性规则推导，重放不会产生新行。
 // Purpose 对应 wf.timers.kind 的取值（retry 由引擎映射到 node_timeout 之外的内部用途，
@@ -362,6 +378,8 @@ func UnmarshalCommands(encoded []byte) ([]Command, error) {
 			command = &FinishNodeExecution{}
 		case "invoke_capability":
 			command = &InvokeCapability{}
+		case "invoke_agent":
+			command = &InvokeAgent{}
 		case "schedule_timer":
 			command = &ScheduleTimer{}
 		case "cancel_timer":

@@ -6,10 +6,10 @@ SELECT set_config('lantai.tenant_id', @tenant_id::text, true);
 
 -- name: InsertRun :exec
 INSERT INTO wf.runs (
-  tenant_id, run_id, workspace_id, flow_id, flow_version, policy_ver,
+  tenant_id, run_id, workspace_id, flow_id, flow_version, agent_versions, policy_ver,
   execution_context, state, context, trigger_id, principal, created_at, updated_at
 ) VALUES (
-  @tenant_id, @run_id, @workspace_id, @flow_id, @flow_version, @policy_ver,
+  @tenant_id, @run_id, @workspace_id, @flow_id, @flow_version, @agent_versions, @policy_ver,
   @execution_context, 'Pending', @context, @trigger_id, @principal, @created_at, @created_at
 );
 
@@ -51,7 +51,7 @@ SELECT context, version, last_event_seq, flow_version, workspace_id, state
  FOR UPDATE;
 
 -- name: LoadRunForTask :one
-SELECT context, version, last_event_seq, flow_version, workspace_id, state, policy_ver, principal, execution_context
+SELECT context, version, last_event_seq, flow_version, workspace_id, state, policy_ver, principal, execution_context, agent_versions
   FROM wf.runs
  WHERE tenant_id = @tenant_id
    AND run_id = @run_id;

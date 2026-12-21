@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -116,6 +117,31 @@ func compileNode(n *dsl.Node) (interpreter.Node, error) {
 		out.SideEffect = n.SideEffect == "command"
 		out.IdempotencyKey = n.IdempotencyKey
 
+	case "agent":
+		if _, _, err := parseAgentReference(n.Agent); err != nil {
+			return interpreter.Node{}, fmt.Errorf("%w: agent %s 的引用非法", ErrBadNodeSpec, n.ID)
+		}
+		input, err := compileInput(n.Input)
+		if err != nil {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 input: %w", n.ID, err)
+		}
+		if n.Agent == "" || n.Budget == nil || n.Budget.MaxSteps < 1 || n.Budget.MaxSteps > 100 || n.Budget.MaxTokens < 1 || n.Budget.MaxCostCNY <= 0 {
+			return interpreter.Node{}, fmt.Errorf("%w: agent %s 缺少引用或有效预算", ErrBadNodeSpec, n.ID)
+		}
+		budgetTimeout, err := parseDuration(n.Budget.Timeout)
+		if err != nil || budgetTimeout <= 0 {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 budget.timeout: %w", n.ID, errOr(err, ErrBadDuration))
+		}
+		maxCostMicroCNY, err := costCNYToMicro(n.Budget.MaxCostCNY)
+		if err != nil {
+			return interpreter.Node{}, fmt.Errorf("节点 %s 的 budget.max_cost_cny: %w", n.ID, err)
+		}
+		out.Type = interpreter.NodeAgent
+		out.Agent = n.Agent
+		out.Input = input
+		out.OutputSchema = n.OutputSchema
+		out.AgentBudget = interpreter.AgentBudget{MaxSteps: n.Budget.MaxSteps, MaxTokens: int64(n.Budget.MaxTokens), MaxCostMicroCNY: maxCostMicroCNY, Timeout: budgetTimeout}
+
 	case "switch":
 		out.Type = interpreter.NodeSwitch
 		out.Default = n.Default
@@ -182,6 +208,29 @@ func compileNode(n *dsl.Node) (interpreter.Node, error) {
 		return interpreter.Node{}, fmt.Errorf("%w: 节点 %s 类型 %q", ErrUnsupportedNodeType, n.ID, n.Type)
 	}
 	return out, nil
+}
+
+func costCNYToMicro(costCNY float64) (int64, error) {
+	if costCNY <= 0 || math.IsNaN(costCNY) || math.IsInf(costCNY, 0) || costCNY >= float64(math.MaxInt64)/1_000_000 {
+		return 0, ErrBadNodeSpec
+	}
+	micro := math.Ceil(costCNY * 1_000_000)
+	if micro < 1 || micro >= float64(math.MaxInt64) {
+		return 0, ErrBadNodeSpec
+	}
+	return int64(micro), nil
+}
+
+func parseAgentReference(ref string) (string, int64, error) {
+	name, versionText, ok := strings.Cut(ref, "@")
+	if !ok || strings.TrimSpace(name) != name || name == "" || versionText == "" || strings.Contains(versionText, "@") {
+		return "", 0, ErrBadNodeSpec
+	}
+	version, err := strconv.ParseInt(versionText, 10, 64)
+	if err != nil || version < 1 {
+		return "", 0, ErrBadNodeSpec
+	}
+	return name, version, nil
 }
 
 func compileRetry(r *dsl.Retry) (interpreter.Retry, error) {

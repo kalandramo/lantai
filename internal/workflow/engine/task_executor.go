@@ -10,11 +10,234 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	agentruntime "github.com/kalandramo/lantai/internal/agent/runtime"
 	"github.com/kalandramo/lantai/internal/capability/broker"
 	"github.com/kalandramo/lantai/internal/execctx"
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
 	store "github.com/kalandramo/lantai/internal/workflow/store/gen"
 )
+
+type AgentDefinitionResolver func(context.Context, string, int64) (agentruntime.Definition, error)
+
+type AgentExecutor interface {
+	Execute(context.Context, agentruntime.Definition, json.RawMessage) (agentruntime.Result, error)
+}
+
+type agentTaskPayload struct {
+	NodeID       string                  `json:"node_id"`
+	Attempt      int                     `json:"attempt"`
+	Agent        string                  `json:"agent"`
+	Input        json.RawMessage         `json:"input"`
+	OutputSchema string                  `json:"output_schema"`
+	Budget       interpreter.AgentBudget `json:"budget"`
+	Deadline     time.Time               `json:"deadline"`
+}
+
+// ExecuteAgentTask runs a pinned Agent activity and commits its sanitized step
+// events, task consumption, and workflow transition atomically.
+func ExecuteAgentTask(ctx context.Context, db TransactionSource, it *interpreter.Interpreter, resolve FlowResolver, resolveAgent AgentDefinitionResolver, executor AgentExecutor, task ClaimedTask, at time.Time) error {
+	if it == nil || resolve == nil || resolveAgent == nil || executor == nil {
+		return errors.New("engine: incomplete Agent task dependencies")
+	}
+	ec, err := execctx.FromContext(ctx)
+	if err != nil {
+		return err
+	}
+	if ec.TenantID != task.TenantID || task.Lease.TaskID == "" || task.Lease.Worker == "" || task.Lease.Until.IsZero() || task.RunID == "" || task.NodeID == "" || task.Attempt < 1 || task.IterationKey != "" {
+		return ErrInvalidTaskLease
+	}
+	var payload agentTaskPayload
+	if err := json.Unmarshal(task.Payload, &payload); err != nil {
+		return fmt.Errorf("engine: malformed Agent task: %w", err)
+	}
+	if payload.NodeID != task.NodeID || payload.Attempt != int(task.Attempt) || payload.Agent == "" || !json.Valid(payload.Input) || payload.Budget.MaxSteps < 1 || payload.Budget.MaxSteps > 100 || payload.Budget.MaxTokens < 1 || payload.Budget.MaxCostMicroCNY < 1 || payload.Budget.Timeout <= 0 {
+		return errors.New("engine: malformed Agent task")
+	}
+	tenantID, err := parseUUID(task.TenantID)
+	if err != nil {
+		return err
+	}
+	runID, err := parseUUID(task.RunID)
+	if err != nil {
+		return err
+	}
+	var row store.LoadRunForTaskRow
+	var state interpreter.State
+	var runCtx context.Context
+	var runEC execctx.ExecContext
+	loadCtx, cancel := context.WithDeadline(ctx, ec.Deadline)
+	defer cancel()
+	leaseDuration := time.Until(ec.Deadline) + time.Second
+	if leaseDuration <= time.Second {
+		return context.DeadlineExceeded
+	}
+	err = pgx.BeginTxFunc(loadCtx, db, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if err := q.SetLocalTenant(loadCtx, ec.TenantID); err != nil {
+			return err
+		}
+		var err error
+		row, err = q.LoadRunForTask(loadCtx, store.LoadRunForTaskParams{TenantID: tenantID, RunID: runID})
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(row.Context, &state); err != nil {
+			return err
+		}
+		if state.RunID != task.RunID || state.TenantID != task.TenantID || state.FlowVersion != row.FlowVersion || state.WorkspaceID != uuidString(row.WorkspaceID) || state.Seq != row.LastEventSeq || dbRunState(state.Status) != row.State || state.Status != interpreter.StatusRunning || state.NodeID != task.NodeID || state.Attempt != int(task.Attempt) {
+			return ErrTaskRunMismatch
+		}
+		if len(row.ExecutionContext) == 0 {
+			return ErrRunSnapshot
+		}
+		runCtx, err = execctx.RestoreRunSnapshot(loadCtx, row.ExecutionContext)
+		if err != nil {
+			return err
+		}
+		runEC, err = execctx.FromContext(runCtx)
+		if err != nil {
+			return err
+		}
+		var principal execctx.Principal
+		if err := json.Unmarshal(row.Principal, &principal); err != nil {
+			return err
+		}
+		if runEC.TenantID != task.TenantID || runEC.WorkspaceID != state.WorkspaceID || runEC.RunID != task.RunID || runEC.PolicyVer != row.PolicyVer || runEC.Principal != principal || row.PolicyVer == "" {
+			return ErrRunSnapshot
+		}
+		runCtx, err = execctx.WithNode(runCtx, task.RunID, task.NodeID, int(task.Attempt))
+		if err != nil {
+			return err
+		}
+		runEC, err = execctx.FromContext(runCtx)
+		if err != nil {
+			return err
+		}
+		if !payload.Deadline.IsZero() && payload.Deadline.Before(runEC.Deadline) {
+			runEC.Deadline = payload.Deadline
+		}
+		runCtx, err = execctx.Inject(runCtx, runEC)
+		if err != nil {
+			return err
+		}
+		params, err := taskLeaseParams(runCtx, task.Lease)
+		if err != nil {
+			return err
+		}
+		until, err := renewTaskLeaseTx(loadCtx, tx, params, leaseDuration)
+		if err != nil {
+			return err
+		}
+		task.Lease.Until = until.Time
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("load Run and renew Agent task lease: %w", err)
+	}
+	flow, err := resolve(runCtx, state.FlowName, state.FlowVersion)
+	if err != nil {
+		return err
+	}
+	node, ok := flow.Node(task.NodeID)
+	if !ok || node.Type != interpreter.NodeAgent || node.Agent != payload.Agent || node.OutputSchema != payload.OutputSchema {
+		return ErrTaskRunMismatch
+	}
+	name, version, err := parseAgentRef(payload.Agent)
+	if err != nil {
+		return err
+	}
+	var pinned map[string]int64
+	if err := json.Unmarshal(row.AgentVersions, &pinned); err != nil {
+		return fmt.Errorf("engine: malformed Run Agent version snapshot: %w", err)
+	}
+	if pinned[name] != version {
+		return ErrTaskRunMismatch
+	}
+	definition, resolveErr := resolveAgent(runCtx, name, version)
+	if resolveErr == nil && (definition.Version != version || definition.ID == "" || definition.SchemaRef != payload.OutputSchema) {
+		resolveErr = ErrTaskRunMismatch
+	}
+	var result agentruntime.Result
+	var executeErr error
+	if resolveErr != nil {
+		executeErr = resolveErr
+	} else {
+		runEC.Budget.RemainingTokens = min(runEC.Budget.RemainingTokens, payload.Budget.MaxTokens)
+		runEC.Budget.RemainingCostMicroCNY = min(runEC.Budget.RemainingCostMicroCNY, payload.Budget.MaxCostMicroCNY)
+		if payload.Budget.Timeout < time.Until(runEC.Deadline) {
+			runEC.Deadline = time.Now().Add(payload.Budget.Timeout)
+		}
+		if runCtx, err = execctx.Inject(runCtx, runEC); err != nil {
+			return err
+		}
+		definition.Limits.MaxSteps = min(definition.Limits.MaxSteps, payload.Budget.MaxSteps)
+		definition.Limits.MaxTokens = min(definition.Limits.MaxTokens, payload.Budget.MaxTokens)
+		definition.Limits.MaxCostMicroCNY = min(definition.Limits.MaxCostMicroCNY, payload.Budget.MaxCostMicroCNY)
+		definition.Limits.Timeout = min(definition.Limits.Timeout, payload.Budget.Timeout)
+		result, executeErr = executor.Execute(runCtx, definition, payload.Input)
+	}
+	completedAt := at.UTC()
+	if completedAt.IsZero() {
+		completedAt = time.Now().UTC()
+	}
+	current := state
+	commands := make([]interpreter.Command, 0, len(result.Events)+4)
+	for _, step := range result.Events {
+		raw, err := json.Marshal(step)
+		if err != nil {
+			return err
+		}
+		tr, err := it.Next(current, interpreter.Event{Seq: current.Seq + 1, Kind: interpreter.EvAgentStep, OccurredAt: completedAt, NodeID: task.NodeID, Attempt: int(task.Attempt), AgentStep: raw}, flow)
+		if err != nil {
+			return err
+		}
+		current = tr.State
+		commands = append(commands, tr.Commands...)
+	}
+	event := interpreter.Event{Seq: current.Seq + 1, OccurredAt: completedAt, NodeID: task.NodeID, Attempt: int(task.Attempt)}
+	if executeErr == nil {
+		event.Kind, event.Output = interpreter.EvNodeSucceeded, result.Output
+	} else {
+		event.Kind = interpreter.EvNodeFailed
+		event.Error = agentFailure(executeErr, task.NodeID)
+	}
+	tr, err := it.Next(current, event, flow)
+	if err != nil {
+		return err
+	}
+	commands = append(commands, tr.Commands...)
+	tr.Commands = commands
+	return ApplyTaskTransition(runCtx, db, task.Lease, tr, row.Version, completedAt)
+}
+
+func agentFailure(err error, nodeID string) *interpreter.NodeError {
+	if errors.Is(err, agentruntime.ErrToolNotAllowed) {
+		return &interpreter.NodeError{Class: interpreter.ClassPolicyDenied, Code: "agent_tool_not_allowed", Message: "Agent requested a capability outside its published allowlist", NodeID: nodeID}
+	}
+	if errors.Is(err, agentruntime.ErrInvalidDefinition) || errors.Is(err, agentruntime.ErrInvalidInput) || errors.Is(err, agentruntime.ErrBudgetExceeded) || errors.Is(err, agentruntime.ErrOutputInvalid) || errors.Is(err, agentruntime.ErrStepLimit) || errors.Is(err, agentruntime.ErrToolLimit) || errors.Is(err, ErrTaskRunMismatch) {
+		return &interpreter.NodeError{Class: interpreter.ClassFatal, Code: "agent_activity_rejected", Message: "Agent activity violated its published contract or budget", NodeID: nodeID}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &interpreter.NodeError{Class: interpreter.ClassRetryable, Code: "agent_deadline_exceeded", Message: "Agent activity exceeded its deadline", NodeID: nodeID}
+	}
+	var invocationErr *broker.InvocationError
+	if errors.As(err, &invocationErr) {
+		return brokerFailure(invocationErr, false, nodeID)
+	}
+	return &interpreter.NodeError{Class: interpreter.ClassRetryable, Code: "agent_activity_failed", Message: "Agent activity failed", NodeID: nodeID}
+}
+
+func parseAgentRef(value string) (string, int64, error) {
+	name, versionText, ok := strings.Cut(value, "@")
+	if !ok || name == "" || versionText == "" {
+		return "", 0, errors.New("engine: malformed Agent reference")
+	}
+	version, err := strconv.ParseInt(versionText, 10, 64)
+	if err != nil || version < 1 {
+		return "", 0, errors.New("engine: malformed Agent version")
+	}
+	return name, version, nil
+}
 
 var (
 	ErrNilCapabilityBroker     = errors.New("engine: nil capability broker")

@@ -10,6 +10,7 @@ import (
 
 	"github.com/kalandramo/bald/api"
 
+	agentruntime "github.com/kalandramo/lantai/internal/agent/runtime"
 	"github.com/kalandramo/lantai/internal/capability/broker"
 	"github.com/kalandramo/lantai/internal/execctx"
 	"github.com/kalandramo/lantai/internal/workflow/engine"
@@ -34,6 +35,8 @@ type WorkflowWorkerConfig struct {
 	Interpreter      *interpreter.Interpreter
 	ResolveFlow      engine.FlowResolver
 	CapabilityBroker broker.Broker
+	AgentRuntime     *agentruntime.Runtime
+	ResolveAgent     engine.AgentDefinitionResolver
 	WorkerID         string
 	PolicyVersion    string
 	PollInterval     time.Duration
@@ -67,6 +70,9 @@ func NewWorkflowWorkerComponent(cfg WorkflowWorkerConfig) (api.Component, error)
 		if err != nil {
 			return nil, fmt.Errorf("platform: create workflow interpreter: %w", err)
 		}
+	}
+	if (cfg.AgentRuntime == nil) != (cfg.ResolveAgent == nil) {
+		return nil, errors.New("platform: Agent runtime and pinned definition resolver must be configured together")
 	}
 	if cfg.ResolveFlow == nil {
 		cfg.ResolveFlow = NewWorkflowFlowResolver(cfg.DB)
@@ -124,11 +130,11 @@ func (w *workflowWorker) Start(parent context.Context) error {
 	w.cancel = cancel
 	w.done = make(chan struct{})
 	w.remaining = 1
-	if w.cfg.CapabilityBroker != nil {
+	if w.hasTaskExecutor() {
 		w.remaining += w.cfg.Concurrency
 	}
 	go w.maintenanceLoop(ctx)
-	if w.cfg.CapabilityBroker != nil {
+	if w.hasTaskExecutor() {
 		for i := 0; i < w.cfg.Concurrency; i++ {
 			go w.taskLoop(ctx, i)
 		}
@@ -184,6 +190,10 @@ func (w *workflowWorker) taskLoop(ctx context.Context, index int) {
 	w.loop(ctx, index, w.runTaskCycle)
 }
 
+func (w *workflowWorker) hasTaskExecutor() bool {
+	return w.cfg.CapabilityBroker != nil || (w.cfg.AgentRuntime != nil && w.cfg.ResolveAgent != nil)
+}
+
 func (w *workflowWorker) maintenanceLoop(ctx context.Context) {
 	w.loop(ctx, w.cfg.Concurrency, w.runMaintenanceCycle)
 }
@@ -233,7 +243,7 @@ func (w *workflowWorker) tenantContext(ctx context.Context) (context.Context, st
 // outbox scans run in a separate lifecycle loop so empty maintenance queries do
 // not sit on the hot path for every capability task.
 func (w *workflowWorker) runTaskCycle(ctx context.Context) (bool, error) {
-	if w.cfg.CapabilityBroker == nil {
+	if !w.hasTaskExecutor() {
 		return false, nil
 	}
 	tenantCtx, tenantID, err := w.tenantContext(ctx)
@@ -242,6 +252,25 @@ func (w *workflowWorker) runTaskCycle(ctx context.Context) (bool, error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	worked := false
+	if w.cfg.AgentRuntime != nil && w.cfg.ResolveAgent != nil {
+		tasks, err := engine.ClaimTenantTasks(tenantCtx, w.cfg.DB, "agent", w.cfg.WorkerID, w.cfg.TaskBatch, w.cfg.Deadline)
+		if err != nil {
+			return false, fmt.Errorf("claim Agent task for tenant %s: %w", tenantID, err)
+		}
+		for _, task := range tasks {
+			if w.cfg.OnTaskScheduled != nil {
+				w.cfg.OnTaskScheduled(tenantCtx, time.Since(task.ReadyAt))
+			}
+			if err := engine.ExecuteAgentTask(tenantCtx, w.cfg.DB, w.cfg.Interpreter, w.cfg.ResolveFlow, w.cfg.ResolveAgent, w.cfg.AgentRuntime, task, time.Now()); err != nil {
+				return false, fmt.Errorf("execute Agent task %s: %w", task.Lease.TaskID, err)
+			}
+		}
+		worked = len(tasks) > 0
+	}
+	if w.cfg.CapabilityBroker == nil {
+		return worked, nil
 	}
 	tasks, err := engine.ClaimTenantTasks(tenantCtx, w.cfg.DB, "capability", w.cfg.WorkerID, w.cfg.TaskBatch, w.cfg.Deadline)
 	if err != nil {
@@ -255,7 +284,7 @@ func (w *workflowWorker) runTaskCycle(ctx context.Context) (bool, error) {
 			return false, fmt.Errorf("execute capability task %s: %w", task.Lease.TaskID, err)
 		}
 	}
-	return len(tasks) > 0, nil
+	return worked || len(tasks) > 0, nil
 }
 
 func (w *workflowWorker) runMaintenanceCycle(ctx context.Context) (bool, error) {

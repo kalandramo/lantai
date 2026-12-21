@@ -204,6 +204,10 @@ func startRunTx(ctx context.Context, tx pgx.Tx, it *interpreter.Interpreter, flo
 	if err != nil {
 		return fmt.Errorf("encode Run principal: %w", err)
 	}
+	agentVersions, err := pinnedAgentVersions(flow)
+	if err != nil {
+		return fmt.Errorf("encode Run Agent version snapshot: %w", err)
+	}
 	initial := interpreter.State{
 		RunID: ec.RunID, TenantID: ec.TenantID, WorkspaceID: ec.WorkspaceID,
 		FlowName: flow.Name, FlowVersion: flow.Version, Status: interpreter.StatusPending,
@@ -231,7 +235,7 @@ func startRunTx(ctx context.Context, tx pgx.Tx, it *interpreter.Interpreter, flo
 	}
 	if err := q.InsertRun(ctx, store.InsertRunParams{
 		TenantID: tenantID, RunID: runID, WorkspaceID: workspaceID, FlowID: flowUUID,
-		FlowVersion: flow.Version, PolicyVer: ec.PolicyVer, ExecutionContext: executionContext,
+		FlowVersion: flow.Version, AgentVersions: agentVersions, PolicyVer: ec.PolicyVer, ExecutionContext: executionContext,
 		Context: initialSnapshot, TriggerID: triggerID, Principal: principal, CreatedAt: ts(at),
 	}); err != nil {
 		return fmt.Errorf("insert Run: %w", err)
@@ -244,6 +248,25 @@ func startRunTx(ctx context.Context, tx pgx.Tx, it *interpreter.Interpreter, flo
 		return fmt.Errorf("apply run.started: %w", err)
 	}
 	return nil
+}
+
+func pinnedAgentVersions(flow *interpreter.Flow) ([]byte, error) {
+	versions := make(map[string]int64)
+	for _, nodeID := range flow.NodeIDs() {
+		node, ok := flow.Node(nodeID)
+		if !ok || node.Type != interpreter.NodeAgent {
+			continue
+		}
+		name, version, err := parseAgentReference(node.Agent)
+		if err != nil {
+			return nil, fmt.Errorf("node %s: %w", nodeID, err)
+		}
+		if previous, exists := versions[name]; exists && previous != version {
+			return nil, fmt.Errorf("agent %s has conflicting pinned versions %d and %d", name, previous, version)
+		}
+		versions[name] = version
+	}
+	return json.Marshal(versions)
 }
 
 func ensureRunBackendTx(ctx context.Context, tx pgx.Tx, runID, executionBackend string) error {

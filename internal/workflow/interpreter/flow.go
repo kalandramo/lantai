@@ -12,6 +12,7 @@ type NodeType string
 
 const (
 	NodeCapability NodeType = "capability"
+	NodeAgent      NodeType = "agent"
 	NodeSwitch     NodeType = "switch"
 	NodeEnd        NodeType = "end"
 	NodeFail       NodeType = "fail"
@@ -68,6 +69,11 @@ type Node struct {
 	SideEffect     bool // 对应 DSL side_effect: command
 	IdempotencyKey string
 
+	// agent
+	Agent        string
+	OutputSchema string
+	AgentBudget  AgentBudget
+
 	// switch
 	Cases   []Case
 	Default string
@@ -87,6 +93,15 @@ type Node struct {
 	WaitFor       time.Duration // for：纯延时；与 Signal 互斥则为纯延时，否则为信号超时
 	Signal        string        // signal：等待的信号名
 	OnTimeoutGoto string        // wait.on_timeout.goto；为空时超时走 on_failure / 运行失败
+}
+
+// AgentBudget caps one bounded Agent activity. Values are validated at DSL
+// publication and checked again by the Agent runtime against the pinned version.
+type AgentBudget struct {
+	MaxSteps        int
+	MaxTokens       int64
+	MaxCostMicroCNY int64
+	Timeout         time.Duration
 }
 
 // Flow 是规范化后的流程版本，构造后只读。
