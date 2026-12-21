@@ -88,6 +88,12 @@ CR-01 至 CR-04 已记录在决策日志并接受；本文件保留其历史提�
 
 **没有**为"将来也许"预留的字段（A5.4）。
 
+### 2.1 补偿输入映射
+
+`compensate.input_map` 的键是补偿 Capability 输入对象的字段名；值必须是 JSON 字符串，内容为 RFC 6901 JSON Pointer，指向原 Capability 成功结果 `broker.Result.Output` 中的值。空指针表示整个结果文档。映射只复制现存 JSON 值，不支持表达式、模板、网络查询或从原始调用输入取值。缺少目标必填字段、指针格式非法或指向不存在的值时，补偿拒绝执行。目标输入最终仍由补偿 Capability 自己的 `input_schema` 校验。
+
+示例：`{"contract_id":"/contract_id","previous_status":"/previous_status"}` 表示将 Provider 成功结果中的两个字段映射到补偿能力输入。Provider 必须在输出 Schema 中声明这些字段，才能通过 Broker 的输出校验并供补偿使用。
+
 ## 3. Manifest 的 JSON Schema（节选，完整文件落 `schemas/capability.schema.json`）
 
 ```json
@@ -792,11 +798,13 @@ CREATE TABLE cp.policies (
   tenant_id   uuid NOT NULL,
   policy_id   uuid NOT NULL,
   version     bigint NOT NULL,
-  document    jsonb NOT NULL,                      -- 结构由 C13 定义；本包不展开
+  document    jsonb NOT NULL,                      -- 结构由 C13 v1 定义
   created_by  uuid NOT NULL,
   created_at  timestamptz NOT NULL,
-  PRIMARY KEY (policy_id, version)                 -- 版本只追加
+  PRIMARY KEY (tenant_id, policy_id, version)      -- 租户隔离；版本只追加
 );
+
+`document` 结构及 `PolicyVer` 编码见 [`spec/spec/capability-policy.md`](../spec/spec/capability-policy.md)。RLS 以 tenant_id 隔离，策略版本只允许 INSERT。
 
 CREATE TABLE cp.budgets (
   tenant_id        uuid NOT NULL,
@@ -896,7 +904,7 @@ CREATE TABLE ch.identity_bindings (
 ## 4. 租户隔离与 RLS 的延伸
 
 - `cp.*`、`ch.*`、`aud.*` 中含 `tenant_id` 的表，与 `wf.*` 一样启用 RLS，并由数据访问层在事务开头 `SET LOCAL lantai.tenant_id`（C4 §3）。
-- `cp.capabilities` 例外：`tenant_id IS NULL` 的内置能力对所有租户可读；策略为 `USING (tenant_id IS NULL OR tenant_id = current_setting('lantai.tenant_id', true)::uuid)`。该例外必须写进 `tenant-isolation-check` 白名单并说明理由。
+- `cp.capabilities` 是无 tenant_id 的全局平台目录，`internal/platform` Capability Catalog 可按精确 name/version 只读 manifest 与 kind；这条查询必须标注 `-- tenant-isolation: cross-tenant-by-design` 并列入 tenantcheck 的单查询白名单。租户私有能力存于 `cp.tenant_capabilities`，必须显式带 tenant_id 并受 RLS 保护。全局与租户记录同时命中同一引用时 Catalog 必须拒绝。
 - `cp.tenants` 本身无 `tenant_id` 外键语义，只有平台管理员角色可读写全部，租户管理员只读自己的一行。
 
 ---
@@ -934,7 +942,7 @@ CREATE TABLE ch.identity_bindings (
 |---|---|---|
 | SQL 可执行 | `migrate up` 在空 PG 16 上执行全部 `migrations/` | 零错误，含 `run_events`、`audit_events` 分区表 |
 | sqlc 生成 | `sqlc generate` | 零错误，零差异 |
-| 租户隔离 | `make tenant-isolation-check` | 只有 `ClaimTasks` 与 P0-CR-10 批准的 cp.tenants 调度候选/Schema 检查白名单；逐条有标记与测试 |
+| 租户隔离 | `make tenant-isolation-check` | 只有 `ClaimTasks`、P0-CR-10 批准的 cp.tenants 调度候选/Schema 检查及 P1-CR-36 批准的 cp.capabilities 精确只读查询白名单；逐条有标记与测试 |
 | proto | `buf lint` 与 `buf breaking` | 零错误 |
 | DSL Schema | 样例合法/非法 Flow 文件判定一致 | 全部符合预期 |
 | Capability | `make capability-lint` 对场景 A 的四个能力 | CAP 规则全绿 |

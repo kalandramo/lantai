@@ -22,7 +22,7 @@ func TestServiceValidationStopsBeforeUnapprovedEffects(t *testing.T) {
 		{name: "schema", input: `{"status":3}`, key: "key", class: ErrorFatal},
 		{name: "missing_key", input: `{"status":"approved"}`, class: ErrorFatal},
 		{name: "budget", input: `{"status":"approved"}`, key: "key", edit: func(_ *testAuthorizer, b *testBudget, _ *testLimiter, _ *testProvider, _ *testAudit) {
-			b.err = errors.New("empty authoritative budget")
+			b.err = ErrBudgetExhausted
 		}, class: ErrorPolicyDenied},
 		{name: "rate", input: `{"status":"approved"}`, key: "key", edit: func(_ *testAuthorizer, _ *testBudget, l *testLimiter, _ *testProvider, _ *testAudit) {
 			l.err = errors.New("rate exceeded")
@@ -52,6 +52,9 @@ func TestServiceValidationStopsBeforeUnapprovedEffects(t *testing.T) {
 			}
 			if p.calls != tt.calls || len(result.Output) != 0 || len(audit.events) != 1 {
 				t.Fatalf("unexpected provider/unchecked output/audit: calls=%d result=%+v events=%d", p.calls, result, len(audit.events))
+			}
+			if tt.name == "missing_key" && (len(b.charges) != 1 || b.charges[0].IdempotencyKey == "") {
+				t.Fatalf("missing caller key did not receive an internal budget key: %+v", b.charges)
 			}
 		})
 	}

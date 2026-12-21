@@ -1,5 +1,6 @@
 | 日期 | 编号 | 决策 | 决策人 | 影响文档 |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | P1-CR-36 | 批准 internal/platform 对 cp.capabilities 按 name/version 只读 kind/manifest；租户目录显式 tenant_id/RLS；全局与租户同引用冲突时拒绝 | kalandramo | AGENTS.md §1.8, C15 F8, B2 lower §4, tenantcheck |
 | 2026-12-05 | Q1 | 采用 bald 作为服务装配底座（ADR-11 转为已接受） | kalandramo | C15 §8, C2 |
 | 2026-12-05 | Q2 | 数据访问分两条路径，共用同一租户闸门（ADR-12 转为已接受） | kalandramo | C2, C4 |
 | 2026-12-05 | Q3 | 已于对话开头提供 bald convention overview；细节核对见待办 | kalandramo | D1，待出项目自定义卡 |
@@ -64,3 +65,5 @@
 | 2026-12-19 | P1 混合运行验收 | 真实 PG16 + JetStream + Temporal PostgreSQL 容器中，同一进程同时启动两套 Worker；PG/Temporal Run 完成、绑定查询、Worker 停止重启恢复均通过。100 Run 交替路由的实测报告记录启动 136.08 Run/s、端到端排空 5.761s、单能力转移 17.36 tasks/s。 | kalandramo | internal/platform/mixed_runtime_integration_test.go、test/chaos/run_mixed_runtime.py、docs/measurements/p0/mixed-workflow-runtime-100-20261219.json |
 | 2026-12-20 | P1 workflow-engine 进程验收 | 真实 Bald `lantai-workflow-engine` 进程以 mixed 模式启动；签名 Trigger gRPC 建立 PG/Temporal 两条 Run，重复事件保持同一 Run receipt；两条等待 Run 在进程重启后均恢复并完成。验收使用显式 unavailable Broker 只证明运行时编排和恢复，生产 Capability Broker 装配仍未完成且默认 fail-closed。 | kalandramo | internal/platform/workflow_engine_process_integration_test.go、test/chaos/run_mixed_runtime.py、internal/platform/workflow_acceptance_broker.go |
 | 2026-12-20 | P1-CR-33 | Bald v0.85.1 修复严格契约对嵌套业务路径 `workflow.engine` 和 `WORKFLOW_ENGINE_*` 叶键的处理；Lantai 升级 Bald/bconf，显式声明 `workflow.engine` 并豁免由 Lantai 直接消费的 `workflow` 段。真实 workflow-engine 进程验收恢复通过。 | kalandramo | go.mod、internal/bootstrap/custom.go、P1-CR-33 |
+| 2026-12-21 | P1-CR-38 | workflow-engine 由平台工厂装配生产 Broker；Provider 按 manifest type/ref 精确注册；调用审计进入租户哈希链，缺失 Provider fail closed | kalandramo（用户授权实现方裁定阶段细节） | docs/changes/P1-CR-38-production-capability-broker.md、internal/platform、internal/bootstrap |
+| 2026-12-21 | P1-CR-39 | compensate.input_map 目标字段使用 RFC 6901 JSON Pointer 从原 Provider 结果读取；不执行表达式、模板或外部查询 | kalandramo（用户授权实现方裁定阶段细节） | docs/b2-lower-contracts.md C6 §2.1、docs/changes/P1-CR-39-compensation-input-map.md |

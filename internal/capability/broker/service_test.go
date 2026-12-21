@@ -37,11 +37,16 @@ func (a *testAuthorizer) Authorize(ctx context.Context, _ catalog.Manifest) erro
 }
 
 type testBudget struct {
-	calls int
-	err   error
+	calls   int
+	err     error
+	charges []BudgetCharge
 }
 
-func (b *testBudget) Consume(context.Context, time.Duration) error { b.calls++; return b.err }
+func (b *testBudget) Consume(_ context.Context, charge BudgetCharge) error {
+	b.calls++
+	b.charges = append(b.charges, charge)
+	return b.err
+}
 
 type testLimiter struct {
 	calls int
@@ -182,6 +187,9 @@ func TestServiceInvokesWithPinnedContextAndReturnsVerifiedIdempotentResult(t *te
 	}
 	if ledger.next != 1 || a.gotContext.PolicyVer != "policy-17" {
 		t.Fatal("policy version or idempotency behavior changed")
+	}
+	if len(b.charges) != 2 || b.charges[0].IdempotencyKey != "run/node" || b.charges[0].InputHash != b.charges[1].InputHash || b.charges[0].Capability != ref || b.charges[0].Reserved <= 0 {
+		t.Fatalf("budget charge identity was not stable: %+v", b.charges)
 	}
 }
 

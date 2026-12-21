@@ -1,15 +1,15 @@
 {
-  "capability_tasks_per_second": 17.35925476183254,
+  "capability_tasks_per_second": 30.343968601610044,
   "correctness_passed": true,
-  "drain_seconds": 5.760615958,
+  "drain_seconds": 3.295547834,
   "go_version": "go1.27.5",
   "host_arch": "arm64",
   "host_os": "darwin",
   "measurement": "Mixed PostgreSQL Worker and Temporal Worker in one process; one capability transition per Run; Run assignment alternates between backends.",
   "postgres_runs": 50,
-  "recorded_at": "2026-12-19T16:14:33.985857Z",
+  "recorded_at": "2026-12-21T05:59:02.85832Z",
   "runs": 100,
-  "start_seconds": 0.734875375,
+  "start_seconds": 0.787280625,
   "temporal_runs": 50,
-  "workflow_starts_per_second": 136.077494772498
+  "workflow_starts_per_second": 127.01951099076012
 }

@@ -29,7 +29,6 @@ func customOptions(role string) []app.Option {
 	if role == "workflow-engine" {
 		// 本角色有 gRPC 面：拦截器链按契约段构造（newGRPCChain）。
 		triggerService := platform.NewDeferredChannelTriggerService()
-		capabilityBroker := platform.NewWorkflowAcceptanceBrokerFromEnvironment()
 		return []app.Option{
 			// The local development environment deliberately shares tenant, workspace,
 			// and Feishu identity settings across role processes. Keep those business
@@ -42,8 +41,7 @@ func customOptions(role string) []app.Option {
 				triggerv1.RegisterWorkflowTriggerServiceServer(server, triggerService)
 			}),
 			mech.Components(platform.NewWorkflowRuntimeComponent(platform.WorkflowRuntimeConfig{
-				TriggerService:   triggerService,
-				CapabilityBroker: capabilityBroker,
+				TriggerService: triggerService,
 				OnCycleFailure: func(err error) {
 					baldlog.Error(context.Background(), "workflow worker cycle failed", "error", err)
 				},

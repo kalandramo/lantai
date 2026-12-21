@@ -1,6 +1,6 @@
 # Workflow Foundation 验收契约
 
-状态：**已实现**。控制面路由和 Temporal start outbox 已实现；容器级崩溃恢复与生产装配仍需按下列门禁执行。
+状态：**已实现并验证（本地/一次性容器验收）**。控制面路由、Temporal start outbox、PG16/JetStream/Temporal 混合运行、Bald workflow-engine 进程重启恢复和完整 `make test-containers` 均通过。生产级 Temporal HA 与生产 Capability Broker 装配仍未验证。
 
 对应规格：[`spec/spec/workflow-foundation.md`](../spec/workflow-foundation.md)
 
@@ -17,6 +17,8 @@
 | WF-07 | Temporal receipt 提交后由 start outbox 可重试提交，重复启动保持同一 Run ID | `go test ./internal/platform -run 'TemporalWorkflowBackend|WorkflowBackendRouter' -count=1`；容器环境再执行 WF-05/WF-06 |
 
 当前证据覆盖本地和一次性容器环境。它不自动证明生产 Temporal HA、私有化运维、真实飞书平台或生产 Capability Broker 装配。
+
+2026-12-21 通过：`GOCACHE=/private/tmp/lantai-go-cache LANTAI_WORKFLOW_ENGINE_PROCESS=1 LANTAI_MIXED_RUNTIME_REPORT=/private/tmp/lantai-mixed-runtime-process-report.json python3 test/chaos/run_mixed_runtime.py`。该命令在临时 PG16、JetStream 与 Temporal 容器中完成 100 个混合 Run，并重启真实 Bald workflow-engine 后验证 PostgreSQL 与 Temporal 等待中的 Run 均完成。Temporal transactional start outbox 定向 PG16 `-race` 用例也通过。
 
 ## 失败和边界场景
 

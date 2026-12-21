@@ -23,6 +23,20 @@
 
 当前新增决策：[`workflow-backend-receipt-atomicity.md`](adr/workflow-backend-receipt-atomicity.md)。工程契约目录由 [`P0-CR-33-project-contract-layout.md`](../docs/changes/P0-CR-33-project-contract-layout.md) 登记。
 
+项目目标与阶段顺序：[Lantai 项目阶段路线图](spec/project-roadmap.md)；对应[阶段路线验收](acceptance/project-roadmap.md)。阶段 0 基线盘点和阶段 1 生产 Capability Broker 已完成自动化验证，阶段 1 等待用户验收。
+
+已实现并验证：[生产 Capability Broker 装配规格](spec/生产CapabilityBroker装配-设计.md) 与[验收契约](acceptance/生产CapabilityBroker装配-验收.md)，对应阶段 1 的本地 PG16、JetStream、Temporal mixed runtime 与 Bald 进程验收。真实第三方 Provider/连接器尚未实现。
+
+已实现并验证：[P1-CR-39：Capability 补偿输入映射](../docs/changes/P1-CR-39-compensation-input-map.md)。平台 JSON Pointer mapper 已实现并通过单测和生产 Broker 集成调用；已发布 manifest v2 保持不变，业务 Provider 新版本及真实补偿仍待场景 A 阶段。
+
+已实现并验证：[P1-CR-34：Broker 预算扣减与幂等恢复契约](../docs/changes/P1-CR-34-broker-budget-idempotency.md)。持久预算、幂等账本和生产 Broker 调用链均通过本地集成验收。
+
+已实现并验证：[Capability 策略契约（C13 v1）](spec/capability-policy.md) 与 [验收契约](acceptance/capability-policy.md)。P1-CR-35 已批准，PostgreSQL Authorizer 和生产 Broker 策略调用链通过本地验收。
+
+已实现并验证：[P1-CR-36：Capability Catalog 内置能力的租户范围](../docs/changes/P1-CR-36-capability-catalog-tenant-scope.md)。全局 cp.capabilities 精确只读查询已列入单查询 tenantcheck 白名单；租户私有能力仍受 tenant_id 与 RLS 限制。
+
+已实现并验证：[P1-CR-37：Capability 分布式限流语义](../docs/changes/P1-CR-37-capability-rate-limiter.md)。PostgreSQL Limiter adapter 与 production Broker 调用链通过 PG16 集成验收。
+
 ## 状态词
 
 - **已实现并验证**：有代码和可复现的测试或人工步骤证据。

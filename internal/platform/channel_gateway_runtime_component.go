@@ -144,7 +144,7 @@ func (c *channelGatewayRuntimeComponent) Start(parent context.Context) error {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	done := make(chan struct{})
 	c.pool, c.conn, c.cancel, c.done = pool, conn, cancel, done
-	go c.deliveryLoop(ctx, worker, workerID, done)
+	go c.deliveryLoop(ctx, worker, workerID, pool, done)
 	return nil
 }
 
@@ -160,10 +160,10 @@ func channelTriggerTransportCredentials(target string) (credentials.TransportCre
 	return credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13}), nil
 }
 
-func (c *channelGatewayRuntimeComponent) deliveryLoop(ctx context.Context, worker *ChannelOutboxWorker, workerID string, done chan<- struct{}) {
+func (c *channelGatewayRuntimeComponent) deliveryLoop(ctx context.Context, worker *ChannelOutboxWorker, workerID string, pool *pgxpool.Pool, done chan<- struct{}) {
 	defer close(done)
 	for ctx.Err() == nil {
-		worked, err := c.deliverCycle(ctx, worker, workerID)
+		worked, err := c.deliverCycle(ctx, worker, workerID, pool)
 		if err != nil && ctx.Err() == nil {
 			c.cfg.OnCycleFailure(err)
 		}
@@ -180,9 +180,9 @@ func (c *channelGatewayRuntimeComponent) deliveryLoop(ctx context.Context, worke
 	}
 }
 
-func (c *channelGatewayRuntimeComponent) deliverCycle(ctx context.Context, worker *ChannelOutboxWorker, workerID string) (bool, error) {
+func (c *channelGatewayRuntimeComponent) deliverCycle(ctx context.Context, worker *ChannelOutboxWorker, workerID string, pool *pgxpool.Pool) (bool, error) {
 	selectionCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	tenantID, err := NextSchedulerTenant(selectionCtx, c.pool)
+	tenantID, err := NextSchedulerTenant(selectionCtx, pool)
 	cancel()
 	if errors.Is(err, ErrNoActiveSchedulerTenants) {
 		return false, nil

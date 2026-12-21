@@ -45,11 +45,19 @@ func TestRunBackendBindingRoundTripAndTenantIsolation(t *testing.T) {
 
 func TestTemporalTransactionalStartOutboxRecoversAfterCommit(t *testing.T) {
 	pool := integrationPool(t)
+	isolateSchedulerTenants(t, pool)
 	tenant, workspace, runID := integrationUUID(t), integrationUUID(t), integrationUUID(t)
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, "INSERT INTO cp.tenants (tenant_id,name,status,scheduler_weight,created_at) VALUES ($1,'temporal-start-outbox','active',1,now())", tenant); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(cleanup, "UPDATE cp.tenants SET status='suspended' WHERE tenant_id=$1::uuid", tenant); err != nil {
+			t.Errorf("suspend temporal scheduler fixture: %v", err)
+		}
+	})
 	scope := execctx.MustInject(ctx, execctx.ExecContext{
 		TenantID: tenant, WorkspaceID: workspace, RunID: runID,
 		Principal: execctx.Principal{ID: integrationUUID(t), Kind: execctx.PrincipalService},

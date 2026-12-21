@@ -34,10 +34,7 @@ func TestNextSchedulerTenantWeightedRoundRobinConcurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var originalState []byte
-	if err := pool.QueryRow(ctx, "SELECT COALESCE(jsonb_object_agg(tenant_id::text, scheduler_current_weight), '{}'::jsonb) FROM cp.tenants").Scan(&originalState); err != nil {
-		t.Fatalf("read scheduler weights (apply migration 0009 first): %v", err)
-	}
+	isolateSchedulerTenants(t, pool)
 	tenantA, tenantB, suspended := integrationUUID(t), integrationUUID(t), integrationUUID(t)
 	if _, err := pool.Exec(ctx,
 		"INSERT INTO cp.tenants (tenant_id, name, status, scheduler_weight, created_at) VALUES "+
@@ -49,7 +46,6 @@ func TestNextSchedulerTenantWeightedRoundRobinConcurrent(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, "DELETE FROM cp.tenants WHERE tenant_id IN ($1::uuid, $2::uuid, $3::uuid)", tenantA, tenantB, suspended)
-		_, _ = pool.Exec(ctx, "UPDATE cp.tenants AS t SET scheduler_current_weight = (weights.value)::bigint FROM jsonb_each_text($1::jsonb) AS weights(key, value) WHERE t.tenant_id::text = weights.key", originalState)
 	})
 	if _, err := pool.Exec(ctx, "UPDATE cp.tenants SET scheduler_current_weight = 0"); err != nil {
 		t.Fatal(err)
@@ -147,6 +143,7 @@ func integrationUUID(t *testing.T) string {
 func TestSchedulerSelectionFailureRollsBackEveryWeight(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := t.Context()
+	isolateSchedulerTenants(t, pool)
 	if _, err := NextSchedulerTenant(ctx, pool); !errors.Is(err, ErrNoActiveSchedulerTenants) {
 		t.Fatalf("empty selection: %v", err)
 	}
@@ -218,6 +215,7 @@ func TestSchedulerSelectionFailureRollsBackEveryWeight(t *testing.T) {
 func TestSchedulerSQLMatchesReferenceSequenceAndState(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := t.Context()
+	isolateSchedulerTenants(t, pool)
 	tenants := []schedulerTenant{{ID: integrationUUID(t), Weight: 5, CurrentWeight: 10}, {ID: integrationUUID(t), Weight: 2, CurrentWeight: -4}, {ID: integrationUUID(t), Weight: 1, CurrentWeight: -6}}
 	slices.SortFunc(tenants, func(a, b schedulerTenant) int { return strings.Compare(a.ID, b.ID) })
 	t.Cleanup(func() {
@@ -254,4 +252,52 @@ func TestSchedulerSQLMatchesReferenceSequenceAndState(t *testing.T) {
 			t.Fatalf("persisted tenant %s weight=%d expected=%d", tenant.ID, weight, tenant.CurrentWeight)
 		}
 	}
+}
+
+type schedulerTenantSnapshot struct {
+	ID            string
+	Status        string
+	CurrentWeight int64
+}
+
+// isolateSchedulerTenants makes global cross-tenant scheduler tests independent
+// of fixtures left by other integration tests and restores their exact state.
+func isolateSchedulerTenants(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := pool.Query(ctx, "SELECT tenant_id::text, status, scheduler_current_weight FROM cp.tenants ORDER BY tenant_id")
+	if err != nil {
+		t.Fatalf("snapshot scheduler tenants: %v", err)
+	}
+	var snapshot []schedulerTenantSnapshot
+	for rows.Next() {
+		var tenant schedulerTenantSnapshot
+		if err := rows.Scan(&tenant.ID, &tenant.Status, &tenant.CurrentWeight); err != nil {
+			rows.Close()
+			t.Fatalf("scan scheduler tenant snapshot: %v", err)
+		}
+		snapshot = append(snapshot, tenant)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("read scheduler tenant snapshot: %v", err)
+	}
+	rows.Close()
+	if _, err := pool.Exec(ctx, "UPDATE cp.tenants SET status='suspended' WHERE status='active'"); err != nil {
+		t.Fatalf("suspend scheduler tenant fixtures: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, tenant := range snapshot {
+			if _, err := pool.Exec(cleanup, "UPDATE cp.tenants SET status=$2 WHERE tenant_id=$1::uuid", tenant.ID, tenant.Status); err != nil {
+				t.Errorf("restore scheduler tenant %s status: %v", tenant.ID, err)
+			}
+		}
+		for _, tenant := range snapshot {
+			if _, err := pool.Exec(cleanup, "UPDATE cp.tenants SET scheduler_current_weight=$2 WHERE tenant_id=$1::uuid", tenant.ID, tenant.CurrentWeight); err != nil {
+				t.Errorf("restore scheduler tenant %s weight: %v", tenant.ID, err)
+			}
+		}
+	})
 }

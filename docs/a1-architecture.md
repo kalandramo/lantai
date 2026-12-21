@@ -1150,6 +1150,8 @@ func (s *EffectScope) Close(ctx context.Context) error {
 - 开发模式单二进制，Helm 部署。
 - 出口标准：场景 A 在飞书端到端跑通，通过基础安全测试。
 
+截至 2026-12-21：阶段 1 生产 Capability Broker 已实现并通过本地结构、依赖、租户隔离、manifest lint、race test、build、vet、PG16/JetStream workflow 集成和 Bald/Temporal mixed runtime 进程验收。生产调用链覆盖 Catalog、C13 v1 Authorizer、预算、限流、Provider 注册、持久 InvocationLedger、审计哈希链和补偿输入映射；验收证据见 P1-CR-34 至 P1-CR-39 与 `spec/acceptance/生产CapabilityBroker装配-验收.md`。应用 bootstrap 当前使用空 Provider 注册表，CRM、文档解析和知识库等真实外部 Provider 尚未接入；P1 MVP 出口标准仍未满足。
+
 ### P2：企业化（约 12 周）
 
 - 飞书身份映射增强（SSO、SCIM）。

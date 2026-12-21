@@ -15,6 +15,8 @@ import (
 
 var ErrCapabilityNotFound = errors.New("broker: capability version not found")
 var ErrIdempotencyConflict = errors.New("broker: idempotency key belongs to another request")
+var ErrBudgetChargeConflict = errors.New("broker: budget charge belongs to another request")
+var ErrBudgetExhausted = errors.New("broker: budget exhausted")
 
 // All tenant scoped ports derive identity and the pinned policy version from
 // ExecContext. None may replace it with the current/latest policy.
@@ -25,7 +27,15 @@ type Authorizer interface {
 	Authorize(context.Context, catalog.Manifest) error
 }
 type BudgetLedger interface {
-	Consume(context.Context, time.Duration) error
+	Consume(context.Context, BudgetCharge) error
+}
+
+// BudgetCharge is the durable identity of one logical capability call.
+type BudgetCharge struct {
+	Capability     CapabilityRef
+	IdempotencyKey string
+	InputHash      [32]byte
+	Reserved       time.Duration
 }
 type Limiter interface {
 	Allow(context.Context, catalog.Manifest) error
@@ -111,8 +121,23 @@ func (s *Service) Invoke(ctx context.Context, ref CapabilityRef, input json.RawM
 	if err := s.Authorizer.Authorize(callCtx, m); err != nil {
 		return Result{}, s.fail(ctx, ref, key, ErrorPolicyDenied, "policy_denied", err)
 	}
-	if err := s.Budget.Consume(callCtx, capability.Timeout()); err != nil {
-		return Result{}, s.fail(ctx, ref, key, ErrorPolicyDenied, "budget_exhausted", err)
+	// Budget is charged before schema validation by contract. Hash the exact
+	// request bytes so malformed input still consumes the attempted reservation.
+	budgetKey := key
+	if budgetKey == "" {
+		budgetKey = fmt.Sprintf("%s/%s/%s@%d", ec.RunID, ec.NodeID, ref.Name, ref.Version)
+	}
+	if err := s.Budget.Consume(callCtx, BudgetCharge{
+		Capability: ref, IdempotencyKey: budgetKey, InputHash: sha256.Sum256(input), Reserved: capability.Timeout(),
+	}); err != nil {
+		code := "budget_store_failed"
+		class := ErrorRetryable
+		if errors.Is(err, ErrBudgetExhausted) {
+			code, class = "budget_exhausted", ErrorPolicyDenied
+		} else if errors.Is(err, ErrBudgetChargeConflict) {
+			code, class = "budget_charge_conflict", ErrorFatal
+		}
+		return Result{}, s.fail(ctx, ref, key, class, code, err)
 	}
 	if err := capability.ValidateInput(input); err != nil {
 		return Result{}, s.fail(ctx, ref, key, ErrorFatal, "input_schema_invalid", err)
@@ -138,6 +163,9 @@ func (s *Service) Invoke(ctx context.Context, ref CapabilityRef, input json.RawM
 			return Result{}, s.fail(ctx, ref, key, ErrorRetryable, "idempotency_store_failed", err)
 		}
 		if !claim.Acquired {
+			if claim.Status == "failed" {
+				return Result{}, s.fail(ctx, ref, key, ErrorFatal, "previous_invocation_failed", nil)
+			}
 			if claim.Status != "succeeded" {
 				return Result{}, s.fail(ctx, ref, key, ErrorRetryable, "invocation_in_flight", nil)
 			}

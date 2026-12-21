@@ -31,14 +31,15 @@ const (
 )
 
 type WorkflowRuntimeConfig struct {
-	DatabaseURL      string
-	NATSURL          string
-	WorkerID         string
-	PolicyVersion    string
-	Concurrency      int
-	PollInterval     time.Duration
-	WorkerDeadline   time.Duration
-	CapabilityBroker broker.Broker
+	DatabaseURL         string
+	NATSURL             string
+	WorkerID            string
+	PolicyVersion       string
+	Concurrency         int
+	PollInterval        time.Duration
+	WorkerDeadline      time.Duration
+	CapabilityBroker    broker.Broker
+	CapabilityProviders broker.Providers
 	// TemporalHostPort enables Temporal when the selected mode is temporal or
 	// mixed. Mixed mode starts both workers and routes each Run once.
 	TemporalHostPort       string
@@ -127,9 +128,6 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 		return errors.New("platform: Temporal or mixed workflow mode requires TemporalHostPort or TemporalClient")
 	}
 	if temporalRequested {
-		if c.cfg.CapabilityBroker == nil {
-			return errors.New("platform: Temporal runtime requires a capability Broker")
-		}
 		if c.cfg.OutboxBatch > 100 {
 			return errors.New("platform: Temporal outbox batch cannot exceed 100")
 		}
@@ -141,6 +139,22 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
 		return fmt.Errorf("platform: connect PostgreSQL: %w", err)
+	}
+	capabilityBroker := c.cfg.CapabilityBroker
+	if capabilityBroker == nil {
+		providers := c.cfg.CapabilityProviders
+		if providers == nil {
+			providers, err = NewCapabilityProviderRegistry(nil)
+			if err != nil {
+				pool.Close()
+				return fmt.Errorf("platform: create capability provider registry: %w", err)
+			}
+		}
+		capabilityBroker, err = NewProductionCapabilityBroker(pool, providers)
+		if err != nil {
+			pool.Close()
+			return fmt.Errorf("platform: assemble production capability Broker: %w", err)
+		}
 	}
 	rows, err := pool.Query(ctx, schedulerQuery("CheckSchedulerSchema"))
 	if err != nil {
@@ -184,7 +198,7 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 		worker, err = NewWorkflowWorkerComponent(WorkflowWorkerConfig{
 			DB: pool, Publisher: publisher, WorkerID: workerID,
 			PolicyVersion: c.cfg.PolicyVersion, Concurrency: c.cfg.Concurrency,
-			CapabilityBroker: c.cfg.CapabilityBroker,
+			CapabilityBroker: capabilityBroker,
 			PollInterval:     c.cfg.PollInterval, Deadline: c.cfg.WorkerDeadline,
 			TenantBatch: c.cfg.TenantBatch, OutboxBatch: c.cfg.OutboxBatch,
 			OnCycleFailure: c.cfg.OnCycleFailure, OnTaskScheduled: c.cfg.OnTaskScheduled,
@@ -252,7 +266,7 @@ func (c *workflowRuntimeComponent) Start(ctx context.Context) error {
 		if outboxBatch <= 0 {
 			outboxBatch = defaultOutboxBatch
 		}
-		activities := &TemporalActivitySet{DB: pool, Broker: c.cfg.CapabilityBroker, Publisher: publisher, OutboxBatch: outboxBatch}
+		activities := &TemporalActivitySet{DB: pool, Broker: capabilityBroker, Publisher: publisher, OutboxBatch: outboxBatch}
 		temporalWorker, err = NewTemporalWorkerComponent(temporalClient, taskQueue, activities)
 		if err == nil {
 			err = temporalWorker.Start(ctx)

@@ -21,6 +21,9 @@ var whitelistQueries = map[string]map[string]bool{
 		"CheckSchedulerSchema":       true,
 		"ListActiveSchedulerTenants": true,
 	},
+	"internal/platform/capability_catalog.sql": {
+		"GetBuiltinCapabilityManifest": true,
+	},
 }
 
 func main() {

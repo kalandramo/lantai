@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,14 +108,17 @@ func TestWorkflowRuntimeRequiresDatabaseAndNATSSettings(t *testing.T) {
 	}
 }
 
-func TestWorkflowRuntimeRequiresCapabilityBrokerForTemporal(t *testing.T) {
-	t.Setenv("LANTAI_DB_DSN", "postgres://unused")
+func TestWorkflowRuntimeBuildsCapabilityBrokerAfterDatabaseConnect(t *testing.T) {
+	t.Setenv("LANTAI_DB_DSN", "postgres://localhost:1/unused?connect_timeout=1")
 	t.Setenv("LANTAI_NATS_URL", "nats://unused")
 	component := NewWorkflowRuntimeComponent(WorkflowRuntimeConfig{
 		TemporalHostPort: "127.0.0.1:7233",
 		TriggerService:   NewDeferredChannelTriggerService(),
 	})
-	if err := component.Start(context.Background()); err == nil || err.Error() != "platform: Temporal runtime requires a capability Broker" {
-		t.Fatalf("Temporal without Broker must fail closed, got %v", err)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := component.Start(ctx)
+	if err == nil || !strings.Contains(err.Error(), "connect PostgreSQL") || strings.Contains(err.Error(), "requires a capability Broker") {
+		t.Fatalf("runtime should reach database initialization before Broker construction, got %v", err)
 	}
 }
