@@ -33,6 +33,8 @@
 
 已实现并验证：[P1-CR-40：合同状态更新 v3 补偿输出](../docs/changes/P1-CR-40-contract-update-compensation-output.md)与[P1-CR-41：Saga 补偿审批证据](../docs/changes/P1-CR-41-compensation-approval-evidence.md)完成生产 Broker 授权与幂等补偿集成验证；场景 A 确定性解析/Agent/人工审批/状态更新路径也已通过容器集成，真实 Provider 与外部交付仍待验证。
 
+已实现并验证：[插件扫描与沙箱准入规格](spec/插件扫描与沙箱准入-设计.md)与[验收契约](acceptance/插件扫描与沙箱准入-验收.md)。当前租户/工作区的已扫描活动安装才能创建沙箱；Deno Host、gVisor 本地运行时和出站代理路径有自动化证据。恶意插件红队与扫描器信任根仍未验证。
+
 已实现并验证：[P1-CR-34：Broker 预算扣减与幂等恢复契约](../docs/changes/P1-CR-34-broker-budget-idempotency.md)。持久预算、幂等账本和生产 Broker 调用链均通过本地集成验收。
 
 已实现并验证：[Capability 策略契约（C13 v1）](spec/capability-policy.md) 与 [验收契约](acceptance/capability-policy.md)。P1-CR-35 已批准，PostgreSQL Authorizer 和生产 Broker 策略调用链通过本地验收。

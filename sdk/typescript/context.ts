@@ -1,4 +1,4 @@
-import { z } from "npm:zod@4.1.12";
+import { z } from "zod";
 
 const nonempty = z.string().min(1);
 const integer64 = z.string().regex(/^(0|[1-9][0-9]*)$/).transform((v) =>

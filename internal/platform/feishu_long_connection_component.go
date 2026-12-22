@@ -322,7 +322,7 @@ func feishuAdapterEnvironment() []string {
 	}
 	env := make([]string, 0, len(allowed))
 	for _, name := range allowed {
-		if value, ok := os.LookupEnv(name); ok {
+		if value, ok := os.LookupEnv(name); ok && value != "" {
 			env = append(env, name+"="+value)
 		}
 	}

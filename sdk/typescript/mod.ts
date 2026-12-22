@@ -1,4 +1,4 @@
-import { z } from "npm:zod@4.1.12";
+import { z } from "zod";
 import type { ExecutionContext } from "./context.ts";
 export { decodeExecutionContext, ExecutionContextSchema } from "./context.ts";
 export type { ExecutionContext } from "./context.ts";

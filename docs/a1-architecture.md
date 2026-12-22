@@ -1156,6 +1156,8 @@ func (s *EffectScope) Close(ctx context.Context) error {
 
 截至 2026-12-22：阶段 3 场景 A 后端纵向切片已通过自动验收。Interpreter 对 Agent/Capability 输入和幂等键执行纯 CEL 值映射，节点输出以 `nodes.<id>.output` 暴露；人工决策与 retry timer 都在原子状态转换里恢复 Run 为 Running。合同批准、拒绝、瞬时失败后重试、重复投递和人工超时通过 PG16/JetStream 集成；生产 Broker 的一次性补偿证明绑定租户、Run、主体与固定策略，并将补偿来源写入哈希链审计。真实解析、CRM/补偿 Provider、模型质量与飞书送达仍未验证。验收证据见 `spec/acceptance/场景A合同审查后端闭环-验收.md`。
 
+截至 2026-12-22：阶段 4 平台安全组件本地验收通过。`NewPluginSandboxPool` 将每次准入绑定到当前租户/工作区内精确摘要的 active+passed 安装；数据库拒绝未扫描激活，缺省网络为 DenyAll。Deno Host 权限检查、Ubuntu ARM64 runsc 生命周期与本地出站代理允许/拒绝路径均有自动化证据。sandbox-manager Bald 进程装配仍待 ADR-11；扫描器信任根、恶意插件逃逸红队和启用 cgroup 的目标 Linux 资源限制也未验证，阶段 4 尚未达到完整出口。验收证据见 `spec/acceptance/插件扫描与沙箱准入-验收.md`。
+
 ### P2：企业化（约 12 周）
 
 - 飞书身份映射增强（SSO、SCIM）。

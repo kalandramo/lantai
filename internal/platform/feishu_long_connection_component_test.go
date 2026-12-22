@@ -115,3 +115,12 @@ func TestFeishuAdapterHelperProcess(t *testing.T) {
 	}
 	select {}
 }
+
+func TestFeishuAdapterEnvironmentOmitsEmptyOptionalSecrets(t *testing.T) {
+	t.Setenv("LANTAI_FEISHU_ENCRYPT_KEY", "")
+	for _, value := range feishuAdapterEnvironment() {
+		if strings.HasPrefix(value, "LANTAI_FEISHU_ENCRYPT_KEY=") {
+			t.Fatal("empty optional encryption key was forwarded to the adapter")
+		}
+	}
+}
