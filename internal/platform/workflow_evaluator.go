@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/kalandramo/lantai/internal/workflow/interpreter"
 	"github.com/kalandramo/lantai/pkg/cel"
@@ -23,17 +25,19 @@ func NewWorkflowInterpreter() (*interpreter.Interpreter, error) {
 
 type workflowEvaluator struct{ runtime *cel.Runtime }
 
-func (e workflowEvaluator) EvalBool(expr string, scope interpreter.Scope) (bool, error) {
+var valueExpression = regexp.MustCompile(`\$\{([^{}]+)\}`)
+
+func (e workflowEvaluator) activation(scope interpreter.Scope) (map[string]any, error) {
 	inputs, err := decodeExpressionValue(scope.Inputs)
 	if err != nil {
-		return false, fmt.Errorf("decode CEL inputs: %w", err)
+		return nil, err
 	}
 	trigger := map[string]any{}
 	if envelope, ok := inputs.(map[string]any); ok {
-		if rawTrigger, exists := envelope["$lantai_trigger"]; exists {
-			trigger, ok = rawTrigger.(map[string]any)
+		if raw, exists := envelope["$lantai_trigger"]; exists {
+			trigger, ok = raw.(map[string]any)
 			if !ok {
-				return false, fmt.Errorf("decode CEL trigger: expected object, got %T", rawTrigger)
+				return nil, fmt.Errorf("decode CEL trigger: expected object")
 			}
 			inputs = envelope["inputs"]
 		}
@@ -42,22 +46,19 @@ func (e workflowEvaluator) EvalBool(expr string, scope interpreter.Scope) (bool,
 	for name, raw := range scope.Nodes {
 		value, err := decodeExpressionValue(raw)
 		if err != nil {
-			return false, fmt.Errorf("decode CEL node %s: %w", name, err)
+			return nil, err
 		}
-		nodes[name] = value
+		nodes[name] = map[string]any{"output": value}
 	}
-	activation := map[string]any{
-		"inputs":  inputs,
-		"trigger": trigger,
-		"nodes":   nodes,
-		"run": map[string]any{
-			"id": scope.Run.ID, "flow_name": scope.Run.FlowName,
-			"flow_version": scope.Run.FlowVersion, "tenant_id": scope.Run.TenantID,
-			"workspace_id": scope.Run.WorkspaceID, "attempt": scope.Run.Attempt,
-		},
-		"item": nil,
-		"loop": map[string]any{},
-		"env":  map[string]any{},
+	return map[string]any{"inputs": inputs, "trigger": trigger, "nodes": nodes,
+		"run":  map[string]any{"id": scope.Run.ID, "flow_name": scope.Run.FlowName, "flow_version": scope.Run.FlowVersion, "tenant_id": scope.Run.TenantID, "workspace_id": scope.Run.WorkspaceID, "attempt": scope.Run.Attempt},
+		"node": map[string]any{"id": scope.Node.ID, "attempt": scope.Node.Attempt}, "item": nil, "loop": map[string]any{}, "env": map[string]any{}}, nil
+}
+
+func (e workflowEvaluator) EvalBool(expr string, scope interpreter.Scope) (bool, error) {
+	activation, err := e.activation(scope)
+	if err != nil {
+		return false, fmt.Errorf("decode CEL activation: %w", err)
 	}
 	value, err := e.runtime.Eval(context.Background(), expr, activation)
 	if err != nil {
@@ -66,6 +67,34 @@ func (e workflowEvaluator) EvalBool(expr string, scope interpreter.Scope) (bool,
 	result, ok := value.(bool)
 	if !ok {
 		return false, fmt.Errorf("CEL expression returned %T, want bool", value)
+	}
+	return result, nil
+}
+
+func (e workflowEvaluator) EvalValue(expr string, scope interpreter.Scope) (any, error) {
+	activation, err := e.activation(scope)
+	if err != nil {
+		return nil, err
+	}
+	exact := strings.TrimSpace(expr)
+	match := valueExpression.FindStringIndex(exact)
+	if match != nil && match[0] == 0 && match[1] == len(exact) {
+		return e.runtime.Eval(context.Background(), exact[2:len(exact)-1], activation)
+	}
+	var first error
+	result := valueExpression.ReplaceAllStringFunc(expr, func(token string) string {
+		if first != nil {
+			return token
+		}
+		value, err := e.runtime.Eval(context.Background(), token[2:len(token)-1], activation)
+		if err != nil {
+			first = err
+			return token
+		}
+		return fmt.Sprint(value)
+	})
+	if first != nil {
+		return nil, first
 	}
 	return result, nil
 }

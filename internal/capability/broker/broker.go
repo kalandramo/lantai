@@ -43,6 +43,8 @@ type Result struct {
 	Output     json.RawMessage
 	SideEffect SideEffectKind
 	AuditRef   string
+	// IdempotencyKey binds compensation evidence to the successful source call.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 // InvocationError carries the stable failure class expected by the workflow

@@ -111,6 +111,37 @@ func TestCompiledManifestSchemaAndImmutability(t *testing.T) {
 		t.Fatal("manifest mutated")
 	}
 }
+
+func TestContractUpdateStatusV3ExposesCompensationContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../capabilities/contract.update_status.v3.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capability, err := ParseYAML(raw)
+	if err != nil {
+		t.Fatalf("parse v3 manifest: %v", err)
+	}
+	manifest := capability.Manifest()
+	if manifest.Name != "contract.update_status" || manifest.Version != 3 || manifest.Compensate == nil || manifest.Compensate.Capability != "contract.revert_status@2" {
+		t.Fatalf("unexpected v3 identity/compensation: %+v", manifest)
+	}
+	if err := capability.ValidateInput(json.RawMessage(`{"contract_id":"c-1","status":"reviewed","risk":"high"}`)); err != nil {
+		t.Fatalf("valid input rejected: %v", err)
+	}
+	for _, invalid := range []string{`{"contract_id":"c-1","status":"reviewed"}`, `{"contract_id":"c-1","status":"reviewed","risk":"high","tenant_id":"other"}`} {
+		if err := capability.ValidateInput(json.RawMessage(invalid)); err == nil {
+			t.Errorf("accepted invalid input %s", invalid)
+		}
+	}
+	if err := capability.ValidateOutput(json.RawMessage(`{"ok":true,"contract_id":"c-1","previous_status":"draft"}`)); err != nil {
+		t.Fatalf("valid compensation output rejected: %v", err)
+	}
+	for _, invalid := range []string{`{"ok":true}`, `{"ok":true,"contract_id":"c-1","previous_status":"draft","extra":true}`} {
+		if err := capability.ValidateOutput(json.RawMessage(invalid)); err == nil {
+			t.Errorf("accepted output without strict compensation contract: %s", invalid)
+		}
+	}
+}
 func TestValidateCompensationGraph(t *testing.T) {
 	command := func(name, target string) *Capability {
 		m := validManifest()

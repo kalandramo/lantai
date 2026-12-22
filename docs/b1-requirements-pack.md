@@ -299,7 +299,7 @@ P0 为必须，P1 为 MVP 应有，P2 为企业化，需求池为已确认但未
 
 **参与者**：提交人（飞书用户）、法务审批人（角色 `legal_reviewer`）、法务主管（升级）。
 
-**涉及能力**：`doc.parse@1`、`kb.search@1`、`contract.update_status@2`、`contract.revert_status@2`，均为 HTTP 连接器能力。
+**涉及能力**：`doc.parse@1`、`kb.search@1`、`contract.update_status@3`、`contract.revert_status@2`，均为 HTTP 连接器能力。
 
 ```yaml
 apiVersion: flow/v1
@@ -360,11 +360,11 @@ nodes:
     next: write_back
   - id: write_back
     type: capability
-    capability: contract.update_status@2
+    capability: contract.update_status@3
     side_effect: command
     idempotency_key: "${run.id}:${node.id}"
     input:
-      id: "${inputs.file.contract_id}"
+      contract_id: "${inputs.file.contract_id}"
       status: reviewed
       risk: "${nodes.review.output.risk_level}"
     compensate: { capability: contract.revert_status@2 }

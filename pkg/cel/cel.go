@@ -28,7 +28,7 @@ func NewLite() Lite { return Lite{} }
 //	loop    loop 轮次信息    env   仅发布期注入的只读常量（不含机密）
 //	has     存在性保护谓词
 var allowedRoots = map[string]bool{
-	"inputs": true, "trigger": true, "nodes": true, "run": true,
+	"inputs": true, "trigger": true, "nodes": true, "run": true, "node": true,
 	"item": true, "loop": true, "env": true, "has": true,
 }
 
@@ -105,7 +105,7 @@ func checkRoots(expr string) error {
 			continue
 		}
 		if !allowedRoots[id] {
-			return fmt.Errorf("未知的根标识符 %q（允许：inputs/trigger/nodes/run/item/loop/env/has）", id)
+			return fmt.Errorf("未知的根标识符 %q（允许：inputs/trigger/nodes/run/node/item/loop/env/has）", id)
 		}
 	}
 	return nil

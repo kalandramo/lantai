@@ -194,6 +194,7 @@ CR-01 至 CR-04 已记录在决策日志并接受；本文件保留其历史提�
 | `doc.parse@1` | query | — | — | low | HTTP 连接器 |
 | `kb.search@1` | query | — | — | low | 只读，可给 Agent 白名单 |
 | `contract.update_status@2` | command | key | `contract.revert_status@2` | medium | 键由流程提供，格式 `${run.id}:${node.id}` |
+| `contract.update_status@3` | command | key | `contract.revert_status@2` | medium | 追加版本；输出声明 `contract_id`、`previous_status` 供补偿映射 |
 | `contract.revert_status@2` | command | key | 无 | medium | 补偿本身也要幂等；其补偿失败进入 `CompensationFailed` |
 
 ---

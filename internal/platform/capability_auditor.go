@@ -31,15 +31,17 @@ func NewPostgresCapabilityAuditor(db engine.TransactionSource) (*PostgresCapabil
 }
 
 type capabilityAuditPayload struct {
-	Capability         string `json:"capability"`
-	Outcome            string `json:"outcome"`
-	ErrorCode          string `json:"error_code,omitempty"`
-	IdempotencyKeyHash string `json:"idempotency_key_hash,omitempty"`
-	NodeID             string `json:"node_id"`
-	Attempt            int    `json:"attempt"`
-	PrincipalID        string `json:"principal_id"`
-	PrincipalKind      string `json:"principal_kind"`
-	PolicyVersion      string `json:"policy_version"`
+	Capability                string `json:"capability"`
+	Outcome                   string `json:"outcome"`
+	ErrorCode                 string `json:"error_code,omitempty"`
+	IdempotencyKeyHash        string `json:"idempotency_key_hash,omitempty"`
+	CompensationSource        string `json:"compensation_source,omitempty"`
+	CompensationSourceKeyHash string `json:"compensation_source_key_hash,omitempty"`
+	NodeID                    string `json:"node_id"`
+	Attempt                   int    `json:"attempt"`
+	PrincipalID               string `json:"principal_id"`
+	PrincipalKind             string `json:"principal_kind"`
+	PolicyVersion             string `json:"policy_version"`
 }
 
 type capabilityAuditHashInput struct {
@@ -68,12 +70,17 @@ func (a *PostgresCapabilityAuditor) Record(ctx context.Context, record broker.Au
 	eventID := uuid.New()
 	payload := capabilityAuditPayload{
 		Capability: record.Capability, Outcome: record.Outcome, ErrorCode: record.ErrorCode,
-		NodeID: ec.NodeID, Attempt: ec.Attempt, PrincipalID: ec.Principal.ID,
+		CompensationSource: record.CompensationSource,
+		NodeID:             ec.NodeID, Attempt: ec.Attempt, PrincipalID: ec.Principal.ID,
 		PrincipalKind: string(ec.Principal.Kind), PolicyVersion: ec.PolicyVer,
 	}
 	if record.IdempotencyKey != "" {
 		digest := sha256.Sum256([]byte(record.IdempotencyKey))
 		payload.IdempotencyKeyHash = hex.EncodeToString(digest[:])
+	}
+	if record.CompensationSourceKey != "" {
+		digest := sha256.Sum256([]byte(record.CompensationSourceKey))
+		payload.CompensationSourceKeyHash = hex.EncodeToString(digest[:])
 	}
 	var principalID any
 	if id, parseErr := uuid.Parse(ec.Principal.ID); parseErr == nil && id.String() == ec.Principal.ID {
@@ -143,6 +150,12 @@ func capabilityAuditCanonicalJSON(value capabilityAuditHashInput) ([]byte, error
 	}
 	if value.Payload.IdempotencyKeyHash != "" {
 		payload["idempotency_key_hash"] = value.Payload.IdempotencyKeyHash
+	}
+	if value.Payload.CompensationSource != "" {
+		payload["compensation_source"] = value.Payload.CompensationSource
+	}
+	if value.Payload.CompensationSourceKeyHash != "" {
+		payload["compensation_source_key_hash"] = value.Payload.CompensationSourceKeyHash
 	}
 	envelope := map[string]any{
 		"occurred_at": value.OccurredAt,

@@ -23,13 +23,15 @@
 
 当前新增决策：[`workflow-backend-receipt-atomicity.md`](adr/workflow-backend-receipt-atomicity.md)。工程契约目录由 [`P0-CR-33-project-contract-layout.md`](../docs/changes/P0-CR-33-project-contract-layout.md) 登记。
 
-项目目标与阶段顺序：[Lantai 项目阶段路线图](spec/project-roadmap.md)；对应[阶段路线验收](acceptance/project-roadmap.md)。阶段 1 生产 Capability Broker 已于 2026-12-21 通过阶段性用户验收；当前推进阶段 2。
+项目目标与阶段顺序：[Lantai 项目阶段路线图](spec/project-roadmap.md)；对应[阶段路线验收](acceptance/project-roadmap.md)。阶段 1、2 已通过阶段性用户验收；阶段 3 后端切片自动验收已通过，待用户阶段性验收：[场景 A 合同审查后端闭环设计](spec/场景A合同审查后端闭环-设计.md)及[验收契约](acceptance/场景A合同审查后端闭环-验收.md)。
 
 已实现并验证：[生产 Capability Broker 装配规格](spec/生产CapabilityBroker装配-设计.md) 与[验收契约](acceptance/生产CapabilityBroker装配-验收.md)，对应阶段 1 的本地 PG16、JetStream、Temporal mixed runtime 与 Bald 进程验收。真实第三方 Provider/连接器尚未实现。
 
-已实现并验证：[有界 Agent 运行时设计](spec/有界Agent运行时-设计.md) 与[验收契约](acceptance/有界Agent运行时-验收.md)。Run 固定 AgentVersion、预算受限 Runtime、Agent task worker、Broker 工具端口和追加式 `agent.step` 均通过代码门禁与 PG16/JetStream 集成；真实模型供应商与阶段 3 场景链路未完成。
+已实现并验证：[有界 Agent 运行时设计](spec/有界Agent运行时-设计.md) 与[验收契约](acceptance/有界Agent运行时-验收.md)。Run 固定 AgentVersion、预算受限 Runtime、Agent task worker、Broker 工具端口和追加式 `agent.step` 均通过代码门禁与 PG16/JetStream 集成；真实模型供应商与场景 A 外部 Provider 仍未验证。
 
 已实现并验证：[P1-CR-39：Capability 补偿输入映射](../docs/changes/P1-CR-39-compensation-input-map.md)。平台 JSON Pointer mapper 已实现并通过单测和生产 Broker 集成调用；已发布 manifest v2 保持不变，业务 Provider 新版本及真实补偿仍待场景 A 阶段。
+
+已实现并验证：[P1-CR-40：合同状态更新 v3 补偿输出](../docs/changes/P1-CR-40-contract-update-compensation-output.md)与[P1-CR-41：Saga 补偿审批证据](../docs/changes/P1-CR-41-compensation-approval-evidence.md)完成生产 Broker 授权与幂等补偿集成验证；场景 A 确定性解析/Agent/人工审批/状态更新路径也已通过容器集成，真实 Provider 与外部交付仍待验证。
 
 已实现并验证：[P1-CR-34：Broker 预算扣减与幂等恢复契约](../docs/changes/P1-CR-34-broker-budget-idempotency.md)。持久预算、幂等账本和生产 Broker 调用链均通过本地集成验收。
 

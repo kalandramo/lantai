@@ -1,0 +1,33 @@
+name: contract.update_status
+version: 3
+kind: invoke
+summary: 更新合同状态并返回补偿所需的前态
+side_effect: command
+idempotency: key
+risk: medium
+compensate:
+  capability: "contract.revert_status@2"
+  input_map:
+    contract_id: /contract_id
+    previous_status: /previous_status
+input_schema:
+  type: object
+  additionalProperties: false
+  required: [contract_id, status, risk]
+  properties:
+    contract_id: { type: string, minLength: 1 }
+    status: { type: string, minLength: 1 }
+    risk: { type: string, minLength: 1 }
+output_schema:
+  type: object
+  additionalProperties: false
+  required: [ok, contract_id, previous_status]
+  properties:
+    ok: { type: boolean }
+    contract_id: { type: string, minLength: 1 }
+    previous_status: { type: string, minLength: 1 }
+timeout_max: 10s
+data_class_out: internal
+provider:
+  type: connector
+  ref: internal-crm-http

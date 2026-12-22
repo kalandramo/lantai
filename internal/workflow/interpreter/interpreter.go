@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,12 @@ type Scope struct {
 	Inputs json.RawMessage            `json:"inputs,omitempty"`
 	Nodes  map[string]json.RawMessage `json:"nodes,omitempty"`
 	Run    RunMeta                    `json:"run"`
+	Node   NodeMeta                   `json:"node"`
+}
+
+type NodeMeta struct {
+	ID      string `json:"id"`
+	Attempt int    `json:"attempt"`
 }
 
 // RunMeta 是表达式里 run.* 可见的运行元信息。
@@ -46,6 +53,11 @@ type RunMeta struct {
 // 批次 3 由 pkg/cel 的 cel-go 实现提供；在此之前测试使用桩实现。
 type Evaluator interface {
 	EvalBool(expr string, sc Scope) (bool, error)
+}
+
+// ValueEvaluator resolves the C5 value-expression forms without IO.
+type ValueEvaluator interface {
+	EvalValue(expression string, sc Scope) (any, error)
 }
 
 // Interpreter 是无状态的。并发调用安全的前提是 Evaluator 实现本身安全。
@@ -275,6 +287,7 @@ func (it *Interpreter) onTimerFired(ns *State, ev Event, f *Flow, b *builder) er
 		targetAttempt := ns.PendingAttempt
 		clearPending(ns)
 		b.add(&CancelTimer{TimerID: timerID})
+		b.add(&SetRunStatus{Status: StatusRunning, At: ev.OccurredAt})
 		return it.enter(ns, f, ev.NodeID, targetAttempt, ev, b, 0)
 
 	case timerWait:
@@ -494,6 +507,10 @@ func (it *Interpreter) routeHumanResult(ns *State, f *Flow, n Node, attempt int,
 	if target == "" {
 		return fmt.Errorf("%w: human_task %s 无命中 on_result 且无 next", ErrNoSuccessor, n.ID)
 	}
+	// A human decision resumes the Run. Persist the status before entering the
+	// next node so queued capability/Agent workers observe the same snapshot.
+	ns.Status = StatusRunning
+	b.add(&SetRunStatus{Status: StatusRunning, At: ev.OccurredAt})
 	return it.enter(ns, f, target, 1, ev, b, 1)
 }
 
@@ -604,12 +621,21 @@ func (it *Interpreter) enter(ns *State, f *Flow, nodeID string, attempt int, ev 
 	switch n.Type {
 	case NodeCapability:
 		ns.Status = StatusRunning
+		scope := scopeOf(ns, f, attempt)
+		input, err := it.resolveInput(n.Input, scope)
+		if err != nil {
+			return it.failNode(ns, f, n, NodeError{Class: ClassFatal, Code: "expr.eval", Message: "capability input expression failed", NodeID: n.ID}, ev, b, depth)
+		}
+		key, err := it.resolveIdempotencyKey(n.IdempotencyKey, scope, ns.RunID, n)
+		if err != nil {
+			return it.failNode(ns, f, n, NodeError{Class: ClassFatal, Code: "expr.eval", Message: "capability idempotency key expression failed", NodeID: n.ID}, ev, b, depth)
+		}
 		b.add(&InvokeCapability{
 			NodeID:         n.ID,
 			Attempt:        attempt,
 			Capability:     n.Capability,
-			Input:          n.Input,
-			IdempotencyKey: idempotencyKey(ns.RunID, n),
+			Input:          input,
+			IdempotencyKey: key,
 			Deadline:       deadline,
 			SideEffect:     n.SideEffect,
 		})
@@ -617,8 +643,12 @@ func (it *Interpreter) enter(ns *State, f *Flow, nodeID string, attempt int, ev 
 
 	case NodeAgent:
 		ns.Status = StatusRunning
+		input, err := it.resolveInput(n.Input, scopeOf(ns, f, attempt))
+		if err != nil {
+			return it.failNode(ns, f, n, NodeError{Class: ClassFatal, Code: "expr.eval", Message: "Agent input expression failed", NodeID: n.ID}, ev, b, depth)
+		}
 		b.add(&InvokeAgent{
-			NodeID: n.ID, Attempt: attempt, Agent: n.Agent, Input: cloneRaw(n.Input),
+			NodeID: n.ID, Attempt: attempt, Agent: n.Agent, Input: input,
 			OutputSchema: n.OutputSchema, Budget: n.AgentBudget, Deadline: deadline,
 		})
 		return nil
@@ -732,7 +762,79 @@ func scopeOf(ns *State, f *Flow, attempt int) Scope {
 			ID: ns.RunID, FlowName: f.Name, FlowVersion: f.Version,
 			TenantID: ns.TenantID, WorkspaceID: ns.WorkspaceID, Attempt: attempt,
 		},
+		Node: NodeMeta{ID: ns.NodeID, Attempt: attempt},
 	}
+}
+
+func (it *Interpreter) resolveInput(raw json.RawMessage, scope Scope) (json.RawMessage, error) {
+	evaluator, ok := it.eval.(ValueEvaluator)
+	if !ok {
+		if strings.Contains(string(raw), "${") {
+			return nil, ErrNoEvaluator
+		}
+		return cloneRaw(raw), nil
+	}
+	var resolve func(any) (any, error)
+	resolve = func(value any) (any, error) {
+		switch value := value.(type) {
+		case string:
+			if strings.Contains(value, "${") {
+				return evaluator.EvalValue(value, scope)
+			}
+			return value, nil
+		case []any:
+			out := make([]any, len(value))
+			for i := range value {
+				item, err := resolve(value[i])
+				if err != nil {
+					return nil, err
+				}
+				out[i] = item
+			}
+			return out, nil
+		case map[string]any:
+			out := make(map[string]any, len(value))
+			for key, item := range value {
+				resolved, err := resolve(item)
+				if err != nil {
+					return nil, err
+				}
+				out[key] = resolved
+			}
+			return out, nil
+		default:
+			return value, nil
+		}
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil, err
+	}
+	resolved, err := resolve(decoded)
+	if err != nil {
+		return nil, err
+	}
+	result, err := json.Marshal(resolved)
+	return result, err
+}
+
+func (it *Interpreter) resolveIdempotencyKey(raw string, scope Scope, runID string, node Node) (string, error) {
+	if !strings.Contains(raw, "${") {
+		return idempotencyKey(runID, node), nil
+	}
+	evaluator, ok := it.eval.(ValueEvaluator)
+	if !ok {
+		return "", ErrNoEvaluator
+	}
+	value, err := evaluator.EvalValue(raw, scope)
+	if err != nil {
+		return "", err
+	}
+	key, ok := value.(string)
+	if !ok || key == "" {
+		return "", fmt.Errorf("idempotency key expression must return a non-empty string")
+	}
+	return key, nil
 }
 
 func expectRunning(ns *State, ev Event, f *Flow) (Node, error) {

@@ -10,6 +10,7 @@ func TestLiteAcceptsValid(t *testing.T) {
 	}{
 		{`inputs.amount > 1000`, true},
 		{`nodes.review.output.score >= 0.8 && inputs.ok`, true},
+		{`node.id == "review" && node.attempt > 0`, true},
 		{`has(nodes.maybe.output.m)`, true},
 		{`item.id`, false},
 		{`run.id`, false},

@@ -29,6 +29,7 @@ func NewRuntime() (*Runtime, error) {
 		celgo.Variable("trigger", celgo.MapType(celgo.StringType, celgo.DynType)),
 		celgo.Variable("nodes", celgo.MapType(celgo.StringType, celgo.DynType)),
 		celgo.Variable("run", celgo.MapType(celgo.StringType, celgo.DynType)),
+		celgo.Variable("node", celgo.MapType(celgo.StringType, celgo.DynType)),
 		celgo.Variable("item", celgo.DynType),
 		celgo.Variable("loop", celgo.MapType(celgo.StringType, celgo.DynType)),
 		celgo.Variable("env", celgo.MapType(celgo.StringType, celgo.DynType)),

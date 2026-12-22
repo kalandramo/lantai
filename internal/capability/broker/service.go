@@ -26,6 +26,49 @@ type Catalog interface {
 type Authorizer interface {
 	Authorize(context.Context, catalog.Manifest) error
 }
+
+// CompensationProof is concrete with private fields: callers cannot fabricate
+// evidence by implementing getters through an embedded interface.
+type CompensationProof struct {
+	source         CapabilityRef
+	sourceManifest catalog.Manifest
+	sourceResult   Result
+	target         CapabilityRef
+	targetInput    json.RawMessage
+	targetKey      string
+	scope          execctx.ExecContext
+}
+
+func (p *CompensationProof) Source() CapabilityRef { return p.source }
+func (p *CompensationProof) SourceManifest() catalog.Manifest {
+	raw, _ := json.Marshal(p.sourceManifest)
+	var manifest catalog.Manifest
+	_ = json.Unmarshal(raw, &manifest)
+	return manifest
+}
+func (p *CompensationProof) SourceResult() Result {
+	result := p.sourceResult
+	result.Output = bytes.Clone(result.Output)
+	return result
+}
+func (p *CompensationProof) Target() CapabilityRef        { return p.target }
+func (p *CompensationProof) TargetInput() json.RawMessage { return bytes.Clone(p.targetInput) }
+func (p *CompensationProof) TargetKey() string            { return p.targetKey }
+
+// ValidFor binds evidence to its execution identity. Recovery may use another
+// node or attempt, but cannot change tenant, Run, principal or pinned policy.
+func (p *CompensationProof) ValidFor(ctx context.Context) bool {
+	ec, err := execctx.NodeFromContext(ctx)
+	return p != nil && err == nil && p.targetKey != "" &&
+		ec.TenantID == p.scope.TenantID && ec.WorkspaceID == p.scope.WorkspaceID &&
+		ec.RunID == p.scope.RunID && ec.Principal == p.scope.Principal && ec.PolicyVer == p.scope.PolicyVer
+}
+
+// CompensationAuthorizer may authorize approval-required capabilities only
+// when the source invocation can be verified from durable execution evidence.
+type CompensationAuthorizer interface {
+	AuthorizeCompensation(context.Context, catalog.Manifest, *CompensationProof) error
+}
 type BudgetLedger interface {
 	Consume(context.Context, BudgetCharge) error
 }
@@ -51,10 +94,12 @@ type CompensationMapper interface {
 }
 
 type AuditRecord struct {
-	Capability     string `json:"capability"`
-	Outcome        string `json:"outcome"`
-	ErrorCode      string `json:"error_code,omitempty"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	Capability            string `json:"capability"`
+	Outcome               string `json:"outcome"`
+	ErrorCode             string `json:"error_code,omitempty"`
+	IdempotencyKey        string `json:"idempotency_key,omitempty"`
+	CompensationSource    string `json:"compensation_source,omitempty"`
+	CompensationSourceKey string `json:"compensation_source_key,omitempty"`
 }
 type Auditor interface {
 	Record(context.Context, AuditRecord) (string, error)
@@ -93,6 +138,13 @@ type Service struct {
 var _ Broker = (*Service)(nil)
 
 func (s *Service) Invoke(ctx context.Context, ref CapabilityRef, input json.RawMessage, key string) (Result, error) {
+	return s.invoke(ctx, ref, input, key, nil)
+}
+
+func (s *Service) invoke(ctx context.Context, ref CapabilityRef, input json.RawMessage, key string, compensation *CompensationProof) (Result, error) {
+	if compensation != nil {
+		ctx = context.WithValue(ctx, compensationAuditSourceKey{}, compensation)
+	}
 	ec, err := execctx.NodeFromContext(ctx)
 	if err != nil {
 		return Result{}, invocationError(ErrorFatal, "incomplete_context", err)
@@ -118,8 +170,19 @@ func (s *Service) Invoke(ctx context.Context, ref CapabilityRef, input json.RawM
 	}
 	// Authorize checks the Run's fixed PolicyVer and approval evidence. A
 	// manifest's approval requirement is satisfied only by this decision.
-	if err := s.Authorizer.Authorize(callCtx, m); err != nil {
-		return Result{}, s.fail(ctx, ref, key, ErrorPolicyDenied, "policy_denied", err)
+	var authorizationErr error
+	if compensation != nil {
+		compensator, ok := s.Authorizer.(CompensationAuthorizer)
+		if !ok {
+			authorizationErr = errors.New("compensation authorization unavailable")
+		} else {
+			authorizationErr = compensator.AuthorizeCompensation(callCtx, m, compensation)
+		}
+	} else {
+		authorizationErr = s.Authorizer.Authorize(callCtx, m)
+	}
+	if authorizationErr != nil {
+		return Result{}, s.fail(ctx, ref, key, ErrorPolicyDenied, "policy_denied", authorizationErr)
 	}
 	// Budget is charged before schema validation by contract. Hash the exact
 	// request bytes so malformed input still consumes the attempted reservation.
@@ -207,7 +270,7 @@ func (s *Service) Invoke(ctx context.Context, ref CapabilityRef, input json.RawM
 	if err := capability.ValidateOutput(output); err != nil {
 		return Result{}, s.finishFailure(callCtx, ref, key, claim, ErrorFatal, "output_schema_invalid", err)
 	}
-	result := Result{Output: bytes.Clone(output), SideEffect: SideEffectKind(m.SideEffect)}
+	result := Result{Output: bytes.Clone(output), SideEffect: SideEffectKind(m.SideEffect), IdempotencyKey: key}
 	if deduplicate {
 		if err := s.Ledger.Succeed(callCtx, ref, key, claim.Token, result); err != nil {
 			return Result{}, s.fail(ctx, ref, key, ErrorOutcomeUnknown, "idempotency_commit_failed", err)
@@ -246,8 +309,17 @@ func (s *Service) Compensate(ctx context.Context, ref CapabilityRef, result Resu
 	if err != nil {
 		return s.fail(ctx, ref, "", ErrorFatal, "compensation_mapping_failed", err)
 	}
-	key := ec.RunID + ":" + ec.NodeID + ":compensate:" + target.String()
-	_, err = s.Invoke(ctx, CapabilityRef{Name: target.Name, Version: target.Version}, input, key)
+	// Canonical source identity remains stable across recovery nodes and attempts.
+	identity, _ := json.Marshal([]string{capabilityName(ref), result.IdempotencyKey, target.String()})
+	digest := sha256.Sum256(identity)
+	key := fmt.Sprintf("%s:compensate:%x", ec.RunID, digest)
+	targetRef := CapabilityRef{Name: target.Name, Version: target.Version}
+	result.Output = bytes.Clone(result.Output)
+	authorization := &CompensationProof{
+		source: ref, sourceManifest: m, sourceResult: result, target: targetRef,
+		targetInput: bytes.Clone(input), targetKey: key, scope: ec,
+	}
+	_, err = s.invoke(ctx, targetRef, input, key, authorization)
 	return err
 }
 
@@ -269,13 +341,13 @@ func (s *Service) finishFailure(ctx context.Context, ref CapabilityRef, key stri
 	return s.fail(ctx, ref, key, class, code, cause)
 }
 func (s *Service) fail(ctx context.Context, ref CapabilityRef, key string, class ErrorClass, code string, cause error) error {
-	if _, err := s.recordAudit(ctx, AuditRecord{Capability: capabilityName(ref), Outcome: string(class), ErrorCode: code, IdempotencyKey: key}); err != nil {
+	if _, err := s.recordAudit(ctx, AuditRecord{Capability: capabilityName(ref), Outcome: string(class), ErrorCode: code, IdempotencyKey: key, CompensationSource: compensationAuditSource(ctx), CompensationSourceKey: compensationAuditSourceID(ctx)}); err != nil {
 		cause = errors.Join(cause, err)
 	}
 	return invocationError(class, code, cause)
 }
 func (s *Service) auditSuccess(ctx context.Context, ref CapabilityRef, key string, result Result) (Result, error) {
-	auditRef, err := s.recordAudit(ctx, AuditRecord{Capability: capabilityName(ref), Outcome: "succeeded", IdempotencyKey: key})
+	auditRef, err := s.recordAudit(ctx, AuditRecord{Capability: capabilityName(ref), Outcome: "succeeded", IdempotencyKey: key, CompensationSource: compensationAuditSource(ctx), CompensationSourceKey: compensationAuditSourceID(ctx)})
 	if err != nil || auditRef == "" {
 		class := ErrorRetryable
 		if result.SideEffect == SideEffectCommand {
@@ -286,6 +358,23 @@ func (s *Service) auditSuccess(ctx context.Context, ref CapabilityRef, key strin
 	result.AuditRef = auditRef
 	result.Output = bytes.Clone(result.Output)
 	return result, nil
+}
+
+type compensationAuditSourceKey struct{}
+
+func compensationAuditSource(ctx context.Context) string {
+	proof, _ := ctx.Value(compensationAuditSourceKey{}).(*CompensationProof)
+	if proof == nil {
+		return ""
+	}
+	return capabilityName(proof.source)
+}
+func compensationAuditSourceID(ctx context.Context) string {
+	proof, _ := ctx.Value(compensationAuditSourceKey{}).(*CompensationProof)
+	if proof == nil {
+		return ""
+	}
+	return proof.sourceResult.IdempotencyKey
 }
 func (s *Service) recordAudit(ctx context.Context, event AuditRecord) (string, error) {
 	// Audit remains available if the provider consumed the invocation deadline.

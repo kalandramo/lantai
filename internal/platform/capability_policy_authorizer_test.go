@@ -58,6 +58,19 @@ func TestCapabilityPolicyAuthorizerFailsClosed(t *testing.T) {
 	}
 }
 
+func TestCompensationEvidenceSatisfiesApprovalButCannotOverrideDeny(t *testing.T) {
+	ec := policyTestContext()
+	manifest := catalog.Manifest{Name: "crm.contact.revert", Version: 2, SideEffect: "command", Risk: "medium", DataClassOut: "internal", RequiresApproval: true}
+	allowWithApproval := []byte(`{"schema_version":1,"rules":[{"effect":"allow","capability":"crm.contact.revert@2","when":"true","requires_approval":true}]}`)
+	if err := authorizeCapabilityPolicyWithEvidence(context.Background(), allowWithApproval, ec, manifest, true); err != nil {
+		t.Fatalf("verified compensation evidence should satisfy approval requirements: %v", err)
+	}
+	denyOverridesEvidence := []byte(`{"schema_version":1,"rules":[{"effect":"allow","capability":"crm.contact.revert@2","when":"true","requires_approval":true},{"effect":"deny","capability":"crm.contact.revert@2","when":"true"}]}`)
+	if err := authorizeCapabilityPolicyWithEvidence(context.Background(), denyOverridesEvidence, ec, manifest, true); !errors.Is(err, ErrCapabilityPolicyDenied) {
+		t.Fatalf("compensation evidence must not override explicit deny: %v", err)
+	}
+}
+
 func TestCapabilityPolicyAuthorizerRejectsExpiredContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

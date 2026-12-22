@@ -306,11 +306,11 @@ nodes:
 
   - id: write_back
     type: capability
-    capability: contract.update_status@2
+    capability: contract.update_status@3
     side_effect: command
     idempotency_key: "${run.id}:${node.id}"
     input:
-      id: "${inputs.file.contract_id}"
+      contract_id: "${inputs.file.contract_id}"
       status: "reviewed"
       risk: "${nodes.review.output.risk_level}"
     compensate:
@@ -1153,6 +1153,8 @@ func (s *EffectScope) Close(ctx context.Context) error {
 截至 2026-12-21：阶段 1 生产 Capability Broker 已实现并通过本地结构、依赖、租户隔离、manifest lint、race test、build、vet、PG16/JetStream workflow 集成和 Bald/Temporal mixed runtime 进程验收。生产调用链覆盖 Catalog、C13 v1 Authorizer、预算、限流、Provider 注册、持久 InvocationLedger、审计哈希链和补偿输入映射；验收证据见 P1-CR-34 至 P1-CR-39 与 `spec/acceptance/生产CapabilityBroker装配-验收.md`。应用 bootstrap 当前使用空 Provider 注册表，CRM、文档解析和知识库等真实外部 Provider 尚未接入；P1 MVP 出口标准仍未满足。
 
 截至 2026-12-22：阶段 2 有界 Agent Runtime 已实现并通过全仓 Go race test、structure/dep/tenant/capability 检查、lint、vet、build 与 PG16/JetStream 容器集成。Agent task 使用 Run 的 `agent_versions` 快照加载不可变版本；模型/工具迭代受 AgentDef 与 Run/DSL 上限约束；工具只经 Capability Broker；逐步 `agent.step` 摘要及节点完成在同一 PG 事务提交。真实模型供应商、部署级模型/Schema 解析配置、跨 Agent 持久预算扣减及进程崩溃后的模型结果恢复未验证，阶段 3 场景 A 尚未开始。验收证据见 `spec/acceptance/有界Agent运行时-验收.md`。
+
+截至 2026-12-22：阶段 3 场景 A 后端纵向切片已通过自动验收。Interpreter 对 Agent/Capability 输入和幂等键执行纯 CEL 值映射，节点输出以 `nodes.<id>.output` 暴露；人工决策与 retry timer 都在原子状态转换里恢复 Run 为 Running。合同批准、拒绝、瞬时失败后重试、重复投递和人工超时通过 PG16/JetStream 集成；生产 Broker 的一次性补偿证明绑定租户、Run、主体与固定策略，并将补偿来源写入哈希链审计。真实解析、CRM/补偿 Provider、模型质量与飞书送达仍未验证。验收证据见 `spec/acceptance/场景A合同审查后端闭环-验收.md`。
 
 ### P2：企业化（约 12 周）
 
