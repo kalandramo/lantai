@@ -36,8 +36,8 @@ curl -fsSLO https://storage.googleapis.com/gvisor/releases/release/{RUNSC_RELEAS
 curl -fsSLO https://storage.googleapis.com/gvisor/releases/release/{RUNSC_RELEASE}/$arch/gvisor.tar.zstd.sha512
 sha512sum -c gvisor.tar.zstd.sha512
 tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin
-curl -fsSLO https://github.com/denoland/deno/releases/download/v{DENO_RELEASE}/deno-aarch64-unknown-linux-gnu.zip
-curl -fsSLO https://github.com/denoland/deno/releases/download/v{DENO_RELEASE}/deno-aarch64-unknown-linux-gnu.zip.sha256sum
+curl --retry 5 --retry-all-errors --retry-delay 2 -fsSLO https://github.com/denoland/deno/releases/download/v{DENO_RELEASE}/deno-aarch64-unknown-linux-gnu.zip
+curl --retry 5 --retry-all-errors --retry-delay 2 -fsSLO https://github.com/denoland/deno/releases/download/v{DENO_RELEASE}/deno-aarch64-unknown-linux-gnu.zip.sha256sum
 sha256sum -c deno-aarch64-unknown-linux-gnu.zip.sha256sum
 unzip -qo deno-aarch64-unknown-linux-gnu.zip -d /usr/local/bin
 chmod +x /usr/local/bin/deno
